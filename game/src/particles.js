@@ -1,0 +1,96 @@
+// Particles: drift smoke, boost flames, off-track dust and sparks. One fixed pool, allocated
+// once at boot — no per-frame allocation in the hot loop. Drawn in world coordinates.
+
+const POOL_SIZE = 160;
+
+export const KIND_SMOKE = 0;
+export const KIND_FLAME = 1;
+export const KIND_DUST = 2;
+export const KIND_SPARK = 3;
+
+export function createParticles(random) {
+  const pool = [];
+  for (let i = 0; i < POOL_SIZE; i += 1) {
+    pool.push({ life: 0, maxLife: 1, x: 0, y: 0, vx: 0, vy: 0, size: 4, kind: KIND_SMOKE });
+  }
+  let cursor = 0;
+  return {
+    pool,
+    random,
+    spawn(kind, x, y, vx, vy, size, life) {
+      // Ring buffer: the oldest particle is reused, so the count is capped by construction.
+      const p = pool[cursor];
+      cursor = (cursor + 1) % POOL_SIZE;
+      p.kind = kind;
+      p.x = x;
+      p.y = y;
+      p.vx = vx;
+      p.vy = vy;
+      p.size = size;
+      p.life = life;
+      p.maxLife = life;
+    },
+    update(dt) {
+      for (let i = 0; i < POOL_SIZE; i += 1) {
+        const p = pool[i];
+        if (p.life <= 0) continue;
+        p.life -= dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vx *= 1 - 1.6 * dt;
+        p.vy *= 1 - 1.6 * dt;
+        if (p.kind === KIND_SMOKE || p.kind === KIND_DUST) p.size += 14 * dt;
+      }
+    },
+    draw(ctx) {
+      for (let i = 0; i < POOL_SIZE; i += 1) {
+        const p = pool[i];
+        if (p.life <= 0) continue;
+        const t = p.life / p.maxLife;
+        if (p.kind === KIND_SMOKE) {
+          ctx.globalAlpha = 0.34 * t;
+          ctx.fillStyle = '#c8ccd6';
+        } else if (p.kind === KIND_FLAME) {
+          ctx.globalAlpha = 0.85 * t;
+          ctx.fillStyle = '#ff9a2e';
+        } else if (p.kind === KIND_DUST) {
+          ctx.globalAlpha = 0.4 * t;
+          ctx.fillStyle = '#a08b62';
+        } else {
+          ctx.globalAlpha = 0.9 * t;
+          ctx.fillStyle = '#ffe14d';
+        }
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, Math.max(0.5, p.size * (p.kind === KIND_SMOKE || p.kind === KIND_DUST ? 1 : t)), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    },
+  };
+}
+
+/** Smoke puffs from a drifting car's rear wheels. */
+export function spawnDriftSmoke(particles, car) {
+  const backX = car.x - Math.cos(car.angle) * 14;
+  const backY = car.y - Math.sin(car.angle) * 14;
+  const r = particles.random;
+  for (let w = -1; w <= 1; w += 2) {
+    const wx = backX + -Math.sin(car.angle) * w * 8;
+    const wy = backY + Math.cos(car.angle) * w * 8;
+    particles.spawn(KIND_SMOKE, wx, wy, -car.vx * 0.12 + (r() - 0.5) * 40, -car.vy * 0.12 + (r() - 0.5) * 40, 5 + r() * 4, 0.55 + r() * 0.35);
+  }
+}
+
+/** Boost flame from the exhaust. */
+export function spawnBoostFlame(particles, car) {
+  const backX = car.x - Math.cos(car.angle) * 20;
+  const backY = car.y - Math.sin(car.angle) * 20;
+  const r = particles.random;
+  particles.spawn(KIND_FLAME, backX, backY, -Math.cos(car.angle) * 120 + (r() - 0.5) * 30, -Math.sin(car.angle) * 120 + (r() - 0.5) * 30, 6 + r() * 3, 0.22 + r() * 0.12);
+}
+
+/** Dust kicked up off the asphalt. */
+export function spawnOffTrackDust(particles, car) {
+  const r = particles.random;
+  particles.spawn(KIND_DUST, car.x + (r() - 0.5) * 20, car.y + (r() - 0.5) * 20, (r() - 0.5) * 50, (r() - 0.5) * 50, 4 + r() * 3, 0.5 + r() * 0.3);
+}
