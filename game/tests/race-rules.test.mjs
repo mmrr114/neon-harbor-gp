@@ -693,7 +693,8 @@ test('chase: roadside objects come from the track dressing', () => {
   assert.equal(objects.filter((o) => o.kind === 'floodlight').length, 6, 'six floodlight masts');
   assert.equal(objects.filter((o) => o.kind === 'billboard').length, 5, 'five neon billboards');
   assert.equal(objects.filter((o) => o.kind === 'crane').length, 2, 'two dock cranes');
-  assert.equal(objects.filter((o) => o.kind === 'grandstand').length, 3, 'three grandstands');
+  assert.equal(objects.filter((o) => o.kind === 'grandstand').length, 4, 'four grandstands');
+  assert.equal(objects.filter((o) => o.kind === 'fans').length, 6, 'six trackside fan groups');
   for (const o of objects) {
     assert.ok(o.dist >= 0 && o.dist < track.totalLength, `${o.kind} dist ${o.dist} is on the lap`);
     assert.ok(Number.isFinite(o.lateral), `${o.kind} lateral is finite`);
@@ -838,4 +839,259 @@ test('cutins: a skill, an item and a spin fire cut-ins in a real race', () => {
   stepGame(game, FULL_THROTTLE, STEP);
   assert.ok(player.spinTimer > 0, 'the player spins on the slick');
   assert.equal(activeCutin(game.cutins, game.race.clockMs).expression, 'frustrated', 'the spin shows the frustrated face');
+});
+
+/* ---- v5: three venues, spectators, drift score, sectors, start lights ---- */
+
+import { VENUES, bestLapKeyFor, flavorEvent, inFeatureZone, venueById } from '../src/venues.js';
+import { setVenue } from '../src/game.js';
+import { chaseObjects as chaseObjectsV5 } from '../src/chase.js';
+import { createCrowd, updateCrowd, waveOffset } from '../src/crowd.js';
+import { createRituals, driftChainMult, formatSectorDelta, recordLapSectors, startLightsFor, updateDrift, updateOvertake, updateSectors } from '../src/rituals.js';
+import { onFeatureZone } from '../src/systems.js';
+
+test('venues: three circuits, each a closed loop with its own corners and sky', () => {
+  assert.equal(VENUES.length, 3, 'three venues');
+  assert.deepEqual(VENUES.map((v) => v.id), ['harbour', 'sunset', 'volt'], 'harbour, sunset, volt');
+  for (const venue of VENUES) {
+    const track = buildTrack(venue.controlPoints);
+    assert.ok(track.totalLength > 4000 && track.totalLength < 12000, `${venue.id} lap ${track.totalLength.toFixed(0)}`);
+    const a = pointAt(track, 0);
+    const b = pointAt(track, track.totalLength);
+    assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 1, `${venue.id} start meets end`);
+    assert.equal(venue.corners.length, 4, `${venue.id} has four named corners`);
+    assert.ok(venue.corners.some((c) => c.frac === 0), `${venue.id} has a gantry straight`);
+    assert.ok(venue.zones.length >= 3, `${venue.id} has themed zones`);
+    assert.ok(venue.sky.stops.length >= 3, `${venue.id} has a sky gradient`);
+    assert.ok(venue.sky.skyline.length >= 5, `${venue.id} has a skyline`);
+    assert.ok(venue.history.length >= 2, `${venue.id} has codex history`);
+    assert.ok(venue.events.rain && venue.events.wind && venue.events.clear, `${venue.id} flavours every race variable`);
+  }
+  // Sunset Quay has a low sun; Volt District is a sunless night of towers.
+  assert.ok(venueById('sunset').sky.sun, 'the Quay has a low sun');
+  assert.equal(venueById('volt').sky.sun, null, 'the District has no sun');
+  assert.equal(venueById('bogus').id, 'harbour', 'an unknown venue falls back to Harbour Loop');
+  assert.equal(bestLapKeyFor('harbour'), 'neon-harbor-gp.best-lap', 'Harbour keeps the legacy best-lap key');
+  assert.ok(bestLapKeyFor('sunset').includes('sunset'), 'the Quay keeps its own record');
+  assert.notEqual(bestLapKeyFor('sunset'), bestLapKeyFor('volt'), 'records are kept per venue');
+});
+
+test('venues: the AI completes a lap on every venue, and the player can finish', () => {
+  for (const venue of VENUES) {
+    const game = createGame(31, venue.id);
+    resetGame(game);
+    const { race, cars } = game;
+    let steps = 0;
+    const lapCap = Math.round(150 / STEP);
+    while (steps < lapCap && cars.some((c) => c.lapsDone < 1)) {
+      stepGame(game, autopilotInput(game, 0), STEP);
+      steps += 1;
+    }
+    for (const car of cars) {
+      assert.ok(car.lapsDone >= 1, `${venue.id}: car ${car.liveryIndex} lapsDone ${car.lapsDone} after ${steps} steps`);
+    }
+    const finishCap = Math.round(240 / STEP);
+    while (steps < finishCap && !race.over) {
+      stepGame(game, autopilotInput(game, 0), STEP);
+      steps += 1;
+    }
+    assert.ok(race.over, `${venue.id}: race did not finish in ${steps * STEP}s`);
+    assert.ok(game.player.finished, `${venue.id}: player finished`);
+    assert.equal(race.results.length, 8, `${venue.id}: eight standings`);
+  }
+});
+
+test('venues: switching venues rebuilds the track, crowd and systems', () => {
+  const game = createGame(32, 'harbour');
+  const harbourLength = game.track.totalLength;
+  assert.equal(game.venue.id, 'harbour', 'starts on Harbour Loop');
+  assert.ok(game.systems.boxes.length === 6, 'six item boxes on Harbour Loop');
+  const venue = setVenue(game, 'volt');
+  assert.equal(venue.id, 'volt', 'switched to Volt District');
+  assert.equal(game.track.totalLength, buildTrack(venue.controlPoints).totalLength, 'the track is the District circuit');
+  assert.notEqual(game.track.totalLength, harbourLength, 'the lap length changes with the venue');
+  assert.ok(game.systems.boxes.length === 6, 'six item boxes on the District too');
+  for (const box of game.systems.boxes) {
+    assert.ok(box.dist >= 0 && box.dist < game.track.totalLength, `box dist ${box.dist} is on the District lap`);
+  }
+  assert.equal(game.crowd.grandstands.length, 4, 'four grandstands on the District');
+  assert.equal(game.crowd.fans.length, 6, 'six fan groups on the District');
+  assert.equal(game.race.cars.length, 8, 'the field carries over');
+  assert.equal(game.player.lapsDone, 0, 'the race resets on the new grid');
+  // The event is renamed for the venue: rain in the District is neon rain.
+  game.event = flavorEvent(game.venue, { ...RACE_EVENTS.rain, type: 'rain', rainFromLapsDone: 1, gustPhase: 0 });
+  assert.equal(game.event.name, 'NEON RAIN', 'the District flavours the rain');
+  const quay = setVenue(game, 'sunset');
+  game.event = flavorEvent(quay, { ...RACE_EVENTS.rain, type: 'rain', rainFromLapsDone: 1, gustPhase: 0 });
+  assert.equal(game.event.name, 'SEA SHOWER', 'the Quay flavours the rain as a sea shower');
+});
+
+test('venues: the feature zone moves with the venue', () => {
+  for (const venue of VENUES) {
+    const track = buildTrack(venue.controlPoints);
+    const L = track.totalLength;
+    let inside = 0;
+    let total = 0;
+    for (let d = 0; d < L; d += 50) {
+      total += 1;
+      if (inFeatureZone(venue, track, d)) inside += 1;
+    }
+    assert.ok(inside > total * 0.05 && inside < total * 0.6, `${venue.id}: feature zone covers ${inside}/${total} of the lap`);
+  }
+  // Ren's Harbour Instinct still fires on the Harbour sweep, via the venue zone.
+  const game = createGame(33, 'harbour');
+  resetGame(game);
+  const ren = game.cars[0];
+  const sweep = sweepDist(game.track);
+  placeCar(game.track, ren, sweep);
+  ren.progress = sweep;
+  assert.ok(onFeatureZone(game, sweep), 'the sweep point is in the feature zone');
+  assert.equal(computeMods(game, ren).boostFillMult, 1.5, 'Ren fills boost faster on the sweep');
+});
+
+test('crowd: grandstands and fans come from the venue dressing, and the wave is a phase offset', () => {
+  for (const venue of VENUES) {
+    const track = buildTrack(venue.controlPoints);
+    const crowd = createCrowd(track, venue);
+    assert.equal(crowd.grandstands.length, 4, `${venue.id}: four grandstands`);
+    assert.equal(crowd.fans.length, 6, `${venue.id}: six fan groups`);
+    for (const g of crowd.grandstands) {
+      assert.ok(g.w >= 300 && g.w <= 700, `${venue.id}: grandstand width ${g.w}`);
+      assert.ok(Number.isFinite(g.angle), `${venue.id}: grandstand angle is finite`);
+    }
+    // The wave is a cheap phase offset: neighbours differ, the same column repeats.
+    const a = waveOffset(1000, 3, 1, 0);
+    const b = waveOffset(1000, 4, 1, 0);
+    assert.notEqual(a, b, 'neighbouring columns wave at different heights');
+    assert.equal(waveOffset(1000, 3, 1, 0), a, 'the same column and time repeat exactly');
+    assert.ok(Math.abs(a) <= 2.01, 'the wave offset stays within its amplitude');
+  }
+  // Chase objects carry the same crowds, so the chase view shows them too.
+  const track = buildTrack(venueById('sunset').controlPoints);
+  const objects = chaseObjectsV5(track, venueById('sunset'));
+  assert.equal(objects.filter((o) => o.kind === 'grandstand').length, 4, 'four grandstands in the chase view');
+  assert.equal(objects.filter((o) => o.kind === 'fans').length, 6, 'six fan groups in the chase view');
+  assert.ok(objects.some((o) => o.kind === 'lighthouse'), 'the lighthouse stands in the chase view');
+  assert.ok(objects.some((o) => o.kind === 'palms'), 'palms line the chase view');
+  const voltTrack = buildTrack(venueById('volt').controlPoints);
+  const voltObjects = chaseObjectsV5(voltTrack, venueById('volt'));
+  assert.ok(voltObjects.some((o) => o.kind === 'tower'), 'towers rise in the District chase view');
+  assert.ok(voltObjects.some((o) => o.kind === 'rail'), 'the rail line crosses the District chase view');
+});
+
+test('crowd: fans react when the player passes, and confetti is capped', () => {
+  const game = createGame(34, 'harbour');
+  resetGame(game);
+  const group = game.crowd.fans[0];
+  assert.equal(group.excitement, 0, 'fans start calm');
+  // Park the player beside the fan group: the next step sets them off.
+  placeCar(game.track, game.player, group.dist, 0);
+  game.player.x = group.x;
+  game.player.y = group.y;
+  const aliveBefore = game.particles.pool.filter((p) => p.life > 0).length;
+  updateCrowd(game, STEP, false);
+  assert.equal(group.excitement, 1, 'the fans burst when the player passes');
+  const confetti = game.particles.pool.filter((p) => p.life > 0 && p.kind === 4);
+  assert.ok(confetti.length > 0 && confetti.length <= 8, `one capped confetti burst: ${confetti.length}`);
+  void aliveBefore;
+  // Excitement decays back to calm once the player has moved on.
+  placeCar(game.track, game.player, group.dist + 1500, 0);
+  for (let i = 0; i < 120; i += 1) updateCrowd(game, STEP, false);
+  assert.ok(group.excitement < 0.05, `excitement decays: ${group.excitement.toFixed(2)}`);
+});
+
+test('rituals: drifting banks points with a chain multiplier, then pops up', () => {
+  const rituals = createRituals();
+  assert.equal(driftChainMult(0), 1, 'no chain at the start of a drift');
+  assert.equal(driftChainMult(2), 2, 'the chain grows after two seconds');
+  assert.equal(driftChainMult(10), 5, 'the chain caps at x5');
+  // Drift for two seconds at speed: points accumulate.
+  for (let i = 0; i < 120; i += 1) updateDrift(rituals, true, 200, STEP, i * 16);
+  assert.ok(rituals.drift.points > 20, `drift points banked up: ${rituals.drift.points.toFixed(1)}`);
+  assert.equal(rituals.drift.banked, 0, 'nothing banks while the drift is still going');
+  // End the drift: the points bank and a popup shows.
+  updateDrift(rituals, false, 0, STEP, 2000);
+  assert.ok(rituals.drift.banked > 20, `banked ${rituals.drift.banked} drift points`);
+  assert.ok(rituals.drift.popupText.startsWith('DRIFT +'), `popup reads ${rituals.drift.popupText}`);
+  assert.ok(rituals.drift.popupUntilMs > 2000, 'the popup holds for a moment');
+  // A wiggle under half a second banks nothing.
+  const short = createRituals();
+  for (let i = 0; i < 10; i += 1) updateDrift(short, true, 200, STEP, i * 16);
+  updateDrift(short, false, 0, STEP, 2000);
+  assert.equal(short.drift.banked, 0, 'a short wiggle banks nothing');
+  // No points below 60 km/h.
+  const slow = createRituals();
+  for (let i = 0; i < 120; i += 1) updateDrift(slow, true, 40, STEP, i * 16);
+  assert.equal(slow.drift.points, 0, 'crawling does not score');
+});
+
+test('rituals: sector splits record against the best lap', () => {
+  const rituals = createRituals();
+  const L = 6000;
+  const best = { s1: 30000, s2: 32000 };
+  // Drive across S1 (2000 px) at 30 s into the lap.
+  let split = updateSectors(rituals, 1990, 0, 30000, L, best);
+  assert.equal(split, null, 'no split before the boundary');
+  split = updateSectors(rituals, 2010, 0, 30500, L, best);
+  assert.ok(split, 'S1 records on crossing');
+  assert.equal(split.sector, 'S1', 'first split is S1');
+  assert.equal(split.sectorMs, 30500, 'S1 time follows the clock');
+  assert.equal(split.deltaMs, 500, 'S1 is half a second down on the best');
+  assert.equal(formatSectorDelta(500), '+0.500', 'a slower sector shows +');
+  assert.equal(formatSectorDelta(-234), '−0.234', 'a faster sector shows −');
+  // Across S2 (4000 px): the sector time is the split-to-split gap.
+  split = updateSectors(rituals, 4010, 0, 61000, L, best);
+  assert.equal(split.sector, 'S2', 'second split is S2');
+  assert.equal(split.sectorMs, 30500, 'S2 is measured from S1, not the line');
+  assert.equal(split.deltaMs, -1500, 'S2 is a second and a half up on the best');
+  // A best lap banks its own sector splits for the next lap's deltas.
+  const banked = recordLapSectors(rituals, 60000, 29000, 65000);
+  assert.deepEqual(banked, { s1: 29000, s2: 31000 }, 'the best lap banks its sectors');
+  assert.equal(recordLapSectors(rituals, 70000, 30000, 60000), null, 'a slower lap banks nothing');
+});
+
+test('rituals: an overtake names the new position, once', () => {
+  const rituals = createRituals();
+  assert.equal(updateOvertake(rituals, 8, 1000), null, 'holding P8 calls nothing out');
+  const call = updateOvertake(rituals, 6, 2000);
+  assert.ok(call, 'gaining two places calls out');
+  assert.equal(call.from, 8, 'the callout names where the player came from');
+  assert.equal(call.to, 6, 'the callout names the new position');
+  assert.ok(call.untilMs > 2000, 'the callout holds for a moment');
+  assert.equal(updateOvertake(rituals, 6, 3000), null, 'holding P6 calls nothing out');
+  assert.equal(updateOvertake(rituals, 7, 4000), null, 'losing a place calls nothing out');
+  assert.equal(rituals.overtake, null, 'losing a place retires the chip, so the HUD never shows a stale position');
+});
+
+test('rituals: the gantry lights count down and go green at GO', () => {
+  assert.deepEqual(startLightsFor('grid', ''), { reds: 3, green: false }, 'three reds wait on the grid');
+  assert.deepEqual(startLightsFor('countdown', '3'), { reds: 3, green: false }, 'three reds at 3');
+  assert.deepEqual(startLightsFor('countdown', '2'), { reds: 2, green: false }, 'two reds at 2');
+  assert.deepEqual(startLightsFor('countdown', '1'), { reds: 1, green: false }, 'one red at 1');
+  assert.deepEqual(startLightsFor('countdown', 'GO!'), { reds: 0, green: true }, 'green at GO');
+  assert.deepEqual(startLightsFor('race', ''), { reds: 0, green: true }, 'green once racing');
+});
+
+test('rituals: a real race banks drift points, sector splits and an overtake', () => {
+  const game = createGame(35, 'harbour');
+  resetGame(game);
+  // Drift the player through the first corner: handbrake + steering at speed.
+  const { player } = game;
+  placeCar(game.track, player, 1500, 420);
+  player.progress = 1500;
+  player.totalDist = 1500;
+  for (let i = 0; i < 90; i += 1) {
+    stepGame(game, { throttle: true, brake: false, steer: 1, handbrake: true, boost: false }, STEP);
+  }
+  assert.ok(game.rituals.drift.banked > 0 || game.rituals.drift.points > 0, 'the race scores a drift');
+  // Place the player just past S1 and check the split records.
+  const L = game.track.totalLength;
+  placeCar(game.track, player, L / 3 + 100, 400);
+  player.progress = L / 3 + 100;
+  player.totalDist = L / 3 + 100;
+  game.rituals.prevTotalDist = L / 3 - 100;
+  player.lapStartMs = game.race.clockMs - 30000;
+  stepGame(game, FULL_THROTTLE, STEP);
+  assert.ok(game.rituals.sectors.lastSplit, 'S1 recorded in the race');
+  assert.equal(game.rituals.sectors.lastSplit.sector, 'S1', 'the split is S1');
 });

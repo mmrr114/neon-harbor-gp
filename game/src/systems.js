@@ -5,11 +5,13 @@
 
 import { TOTAL_LAPS, TRACK_WIDTH } from './config.js';
 import { DRIVERS, ITEMS, ITEM_IDS, RACE_EVENTS, SKILLS } from './world.js';
+import { inFeatureZone } from './venues.js';
 import { curvatureMax, pointAt, wrappedDelta } from './track.js';
 import { cutinSpec, triggerCutin } from './cutins.js';
 
-/** Item boxes sit on the racing line and respawn 8 s after being taken. */
-export const ITEM_BOX_DISTS = [700, 1500, 2300, 3100, 3900, 4700];
+/** Item boxes sit on the racing line and respawn 8 s after being taken. Positions are
+ * lap fractions, so the boxes land on the racing line of every venue's lap. */
+export const ITEM_BOX_FRACS = [0.135, 0.29, 0.445, 0.60, 0.75, 0.91];
 export const ITEM_BOX_LATERALS = [-40, 40, -30, 30, -45, 45];
 export const ITEM_RESPAWN_MS = 8000;
 export const OIL_SLICK_MS = 6000;
@@ -18,6 +20,12 @@ export const SPIN_SECONDS = 0.9;
 /** The harbour sweep is the west side of the loop, past the cranes and the basin. */
 export function onHarbourSweep(track, dist) {
   return pointAt(track, dist).x < 650;
+}
+
+/** The venue's fast feature zone — the sweep where the Harbour Instinct trait and
+ * the wind gusts apply (per venue: harbour sweep, beach straight, sign canyon). */
+export function onFeatureZone(game, dist) {
+  return inFeatureZone(game.venue, game.track, dist);
 }
 
 /** Pick one race variable deterministically from the game's seeded RNG. */
@@ -32,7 +40,7 @@ export function rainActive(game) {
   return game.event.type === 'rain' && game.player.lapsDone >= game.event.rainFromLapsDone;
 }
 
-/** Wind gust strength right now, -1..1: gusts pulse on the harbour sweep. */
+/** Wind gust strength right now, -1..1: gusts pulse on the venue's feature zone. */
 export function windGust(game) {
   if (game.event.type !== 'wind') return 0;
   return Math.sin(game.race.clockMs / 1400);
@@ -96,7 +104,7 @@ export function computeMods(game, car) {
   const trait = driver.trait;
   const skill = SKILLS[driver.skill];
   const raining = rainActive(game);
-  const onSweep = onHarbourSweep(game.track, car.progress);
+  const onSweep = onFeatureZone(game, car.progress);
   const draft = drafting(game, car);
 
   // --- Traits (passive, always on) ---
@@ -161,7 +169,9 @@ export function computeMods(game, car) {
 
 /** Create the per-race system state: item boxes, oil slicks, toasts, counters. */
 export function createSystems(game) {
-  const boxes = ITEM_BOX_DISTS.map((dist, i) => {
+  const L = game.track.totalLength;
+  const boxes = ITEM_BOX_FRACS.map((frac, i) => {
+    const dist = L * frac;
     const p = pointAt(game.track, dist);
     return {
       dist,
@@ -304,14 +314,14 @@ export function updateSystems(game, dt) {
     }
   }
 
-  // Quay wind: gusts on the harbour sweep push cars sideways in pulses.
+  // Quay wind: gusts on the venue's feature zone push cars sideways in pulses.
   const gust = windGust(game);
   if (Math.abs(gust) > 0.35) {
     const dir = Math.sin(now / 9000) >= 0 ? 1 : -1;
     const push = 260 * Math.abs(gust) * dir;
     for (const car of game.cars) {
       if (car.finished) continue;
-      if (!onHarbourSweep(track, car.progress)) continue;
+      if (!onFeatureZone(game, car.progress)) continue;
       const p = pointAt(track, car.progress);
       car.vx += p.nx * push * dt;
       car.vy += p.ny * push * dt;

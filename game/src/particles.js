@@ -7,17 +7,18 @@ export const KIND_SMOKE = 0;
 export const KIND_FLAME = 1;
 export const KIND_DUST = 2;
 export const KIND_SPARK = 3;
+export const KIND_CONFETTI = 4;
 
 export function createParticles(random) {
   const pool = [];
   for (let i = 0; i < POOL_SIZE; i += 1) {
-    pool.push({ life: 0, maxLife: 1, x: 0, y: 0, vx: 0, vy: 0, size: 4, kind: KIND_SMOKE });
+    pool.push({ life: 0, maxLife: 1, x: 0, y: 0, vx: 0, vy: 0, size: 4, kind: KIND_SMOKE, color: '#f2c94c' });
   }
   let cursor = 0;
   return {
     pool,
     random,
-    spawn(kind, x, y, vx, vy, size, life) {
+    spawn(kind, x, y, vx, vy, size, life, color) {
       // Ring buffer: the oldest particle is reused, so the count is capped by construction.
       const p = pool[cursor];
       cursor = (cursor + 1) % POOL_SIZE;
@@ -29,6 +30,7 @@ export function createParticles(random) {
       p.size = size;
       p.life = life;
       p.maxLife = life;
+      if (color) p.color = color;
     },
     update(dt) {
       for (let i = 0; i < POOL_SIZE; i += 1) {
@@ -56,6 +58,9 @@ export function createParticles(random) {
         } else if (p.kind === KIND_DUST) {
           ctx.globalAlpha = 0.4 * t;
           ctx.fillStyle = '#a08b62';
+        } else if (p.kind === KIND_CONFETTI) {
+          ctx.globalAlpha = Math.min(1, t * 1.4);
+          ctx.fillStyle = p.color || '#f2c94c';
         } else {
           ctx.globalAlpha = 0.9 * t;
           ctx.fillStyle = '#ffe14d';
@@ -95,7 +100,17 @@ export function spawnOffTrackDust(particles, car) {
   particles.spawn(KIND_DUST, car.x + (r() - 0.5) * 20, car.y + (r() - 0.5) * 20, (r() - 0.5) * 50, (r() - 0.5) * 50, 4 + r() * 3, 0.5 + r() * 0.3);
 }
 
-/** Kerb sparks: a couple of bright flecks from the wheel riding the kerb. */
+/** Confetti sparkles: a capped burst of coloured flecks above a cheering crowd.
+ * The pool caps the count by construction, so a whole grandstand going off at
+ * once can never flood the frame. */
+export function spawnConfetti(particles, x, y, colors) {
+  const r = particles.random;
+  for (let i = 0; i < 8; i += 1) {
+    particles.spawn(KIND_CONFETTI, x + (r() - 0.5) * 60, y + (r() - 0.5) * 10,
+      (r() - 0.5) * 90, -40 - r() * 70, 2.5 + r() * 2, 0.7 + r() * 0.5,
+      colors[Math.floor(r() * colors.length)]);
+  }
+}
 export function spawnKerbSparks(particles, car, side) {
   const r = particles.random;
   const bx = car.x - Math.cos(car.angle) * 8 + -Math.sin(car.angle) * side * 10;

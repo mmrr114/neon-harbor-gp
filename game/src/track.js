@@ -36,15 +36,16 @@ function normAngle(a) {
   return a;
 }
 
-/** Build the sampled centreline once; every lookup after this is a binary search or a window. */
-export function buildTrack() {
-  const n = CONTROL_POINTS.length;
+/** Build the sampled centreline once; every lookup after this is a binary search or a window.
+ * `controlPoints` defaults to the Harbour Loop; each venue passes its own. */
+export function buildTrack(controlPoints = CONTROL_POINTS) {
+  const n = controlPoints.length;
   const raw = [];
   for (let i = 0; i < n; i += 1) {
-    const p0 = CONTROL_POINTS[(i - 1 + n) % n];
-    const p1 = CONTROL_POINTS[i];
-    const p2 = CONTROL_POINTS[(i + 1) % n];
-    const p3 = CONTROL_POINTS[(i + 2) % n];
+    const p0 = controlPoints[(i - 1 + n) % n];
+    const p1 = controlPoints[i];
+    const p2 = controlPoints[(i + 1) % n];
+    const p3 = controlPoints[(i + 2) % n];
     let len = 0;
     let prev = p1;
     for (let k = 1; k <= 16; k += 1) {
@@ -81,7 +82,7 @@ export function buildTrack() {
     const curv = normAngle(angles[(i + 1) % m] - angles[(i - 1 + m) % m]) / Math.max(dPrev + dNext, 1);
     return { x: p.x, y: p.y, tx, ty, nx: -ty, ny: tx, dist: dist[i], curv };
   });
-  return { samples, totalLength, width: TRACK_WIDTH, controlPoints: CONTROL_POINTS };
+  return { samples, totalLength, width: TRACK_WIDTH, controlPoints };
 }
 
 /** Wrap a distance into [0, totalLength). */

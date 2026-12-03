@@ -75,7 +75,7 @@ export const TEAMS = [
  * (see systems.js). `icon` is the letter the HUD tower and grid cards show.
  */
 export const TRAITS = {
-  'harbour-instinct': { id: 'harbour-instinct', name: 'Harbour Instinct', icon: 'H', short: 'Boost fills 50% faster on the harbour sweep.' },
+  'harbour-instinct': { id: 'harbour-instinct', name: 'Harbour Instinct', icon: 'H', short: 'Boost fills 50% faster on the venue\u2019s fast sweep.' },
   closer: { id: 'closer', name: 'The Closer', icon: 'C', short: 'Final lap: +5% top speed, +10% acceleration.' },
   slipstream: { id: 'slipstream', name: 'Slipstream Artist', icon: 'S', short: 'Draft bonus nearly doubled in another car\u2019s wake.' },
   'kerb-rider': { id: 'kerb-rider', name: 'Kerb Rider', icon: 'K', short: 'Kerb strikes and off-track running cost far less speed.' },

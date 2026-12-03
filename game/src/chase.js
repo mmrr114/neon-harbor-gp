@@ -11,6 +11,7 @@
 
 import { TOTAL_LAPS, TRACK_WIDTH } from './config.js';
 import { pointAt, wrapDistance, wrappedDelta } from './track.js';
+import { dressingLateral, venueById } from './venues.js';
 
 export const VIEW_TOP = 'top';
 export const VIEW_CHASE = 'chase';
@@ -142,55 +143,31 @@ export function chaseSlicksAhead(game, maxDist = CHASE_DRAW_DIST) {
   return list;
 }
 
-/** The nearest centreline sample to (x, y), brute-forced once for static dressing. */
-function nearestSample(track, x, y) {
-  let best = track.samples[0];
-  let bestD2 = Infinity;
-  for (const s of track.samples) {
-    const dx = x - s.x;
-    const dy = y - s.y;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < bestD2) {
-      bestD2 = d2;
-      best = s;
-    }
-  }
-  const dx = x - best.x;
-  const dy = y - best.y;
-  return { dist: best.dist, lateral: dx * best.nx + dy * best.ny };
-}
-
-// The track dressing the chase view places by the road, in the same spots the top-down
-// renderer bakes them: the start gantry, six floodlight masts, five neon billboards,
-// two dock cranes and three grandstands. `dist` is px along the lap, `lateral` px from
+// The track dressing the chase view places by the road, from the venue's own
+// dressing list: the start gantry, six lamp masts, the venue's neon billboards,
+// its special features (cranes, palms, lighthouse, towers, rail line, market) and
+// its grandstands and trackside fans. `dist` is px along the lap, `lateral` px from
 // the centreline (positive = left of the driving direction).
-const BILLBOARDS = [
-  { x: 1650, y: 1150, label: 'NEON HARBOR GP', color: '#19d3ff' },
-  { x: 2430, y: 700, label: 'SCARLET UNION', color: '#ff2e88' },
-  { x: 900, y: 240, label: 'VOLT FORGE', color: '#a6ff00' },
-  { x: 250, y: 500, label: 'NIGHTFORGE', color: '#8b5cff' },
-  { x: 2200, y: 1480, label: 'HARBOUR LIGHTS', color: '#f2c94c' },
-];
-
-/** Every roadside object for the chase view, derived from the track's own dressing. */
-export function chaseObjects(track) {
+/** Every roadside object for the chase view, derived from the venue's dressing. */
+export function chaseObjects(track, venue = venueById('harbour')) {
   const L = track.totalLength;
   const objects = [{ dist: 0, lateral: 0, kind: 'gantry' }];
   for (let f = 0; f < 6; f += 1) {
     const dist = wrapDistance(track, L * (0.03 + f * 0.19));
     objects.push({ dist, lateral: (f % 2 === 0 ? 1 : -1) * (TRACK_WIDTH / 2 + 46), kind: 'floodlight' });
   }
-  for (const b of BILLBOARDS) {
-    const near = nearestSample(track, b.x, b.y);
-    objects.push({ dist: near.dist, lateral: near.lateral, kind: 'billboard', label: b.label, color: b.color });
-  }
-  for (const [x, y] of [[330, 800], [330, 1130]]) {
-    const near = nearestSample(track, x, y);
-    objects.push({ dist: near.dist, lateral: near.lateral, kind: 'crane' });
-  }
-  for (const [x, y] of [[950, 1590], [1350, 268], [2360, 700]]) {
-    const near = nearestSample(track, x, y);
-    objects.push({ dist: near.dist, lateral: near.lateral, kind: 'grandstand' });
+  for (const item of venue.dressing) {
+    const dist = wrapDistance(track, L * item.frac);
+    objects.push({
+      dist,
+      lateral: dressingLateral(item.kind, item.side),
+      kind: item.kind,
+      label: item.label,
+      color: item.color,
+      w: item.w,
+      count: item.count,
+      frac: item.frac,
+    });
   }
   return objects;
 }

@@ -2,7 +2,7 @@
 // the screens and the loop; shots.js and the tests drive this module directly. A fresh
 // createGame(seed) is fully deterministic.
 
-import { BEST_LAP_KEY, CAR_COUNT, TRACK_WIDTH } from './config.js';
+import { CAR_COUNT, TRACK_WIDTH } from './config.js';
 import { createRandom } from './random.js';
 import { buildTrack, pointAt } from './track.js';
 import { createCar, stepCar } from './physics.js';
@@ -11,10 +11,15 @@ import { createRace, startRace, updateRace, computePositions } from './race.js';
 import { chooseEvent, computeMods, createSystems, updateSystems } from './systems.js';
 import { createCutins } from './cutins.js';
 import { createParticles, spawnBoostFlame, spawnDriftSmoke, spawnKerbSparks, spawnOffTrackDust } from './particles.js';
+import { DEFAULT_VENUE_ID, bestLapKeyFor, bestSectorsKeyFor, flavorEvent, venueById } from './venues.js';
+import { createRituals, recordLapSectors, updateDrift, updateOvertake, updateSectors } from './rituals.js';
+import { createCrowd, updateCrowd } from './crowd.js';
 
-export function createGame(seed) {
+/** A fresh game on a venue: the track, cars, race state, crowd and rituals. */
+export function createGame(seed, venueId = DEFAULT_VENUE_ID) {
   const rng = createRandom(seed);
-  const track = buildTrack();
+  const venue = venueById(venueId);
+  const track = buildTrack(venue.controlPoints);
   const cars = [];
   for (let i = 0; i < CAR_COUNT; i += 1) {
     // Same grid as startRace: the player (index 0) takes the back slot.
@@ -28,40 +33,87 @@ export function createGame(seed) {
   const particles = createParticles(rng);
   const game = {
     rng,
+    venue,
     track,
     cars,
     player: cars[0],
     drivers,
     race,
     particles,
-    // One race variable per race, chosen deterministically from the seed.
-    event: chooseEvent(rng),
+    // One race variable per race, chosen deterministically from the seed and
+    // renamed for the venue (rain at the Quay is a sea shower).
+    event: null,
     systems: null,
     // Camera view: 'top' (v3 top-down) or 'chase' (v4 tail camera). The choice is the
     // player's and persists across races; only the rendering changes.
     view: 'top',
     // In-race portrait cut-ins, one per notable moment (see cutins.js).
     cutins: createCutins(),
-    bestLapMs: readBestLap(),
+    // Best lap and best sector splits, kept per venue.
+    bestLapMs: readBestLap(venue.id),
+    bestSectors: readBestSectors(venue.id),
+    // Spectators and race rituals (drift score, sector splits, overtake callouts).
+    crowd: createCrowd(track, venue),
+    rituals: createRituals(),
     camera: { x: 1300, y: 900, zoom: 0.85 },
   };
+  game.event = flavorEvent(venue, chooseEvent(rng));
   game.systems = createSystems(game);
   return game;
 }
 
-export function readBestLap() {
+/**
+ * Switch the game to another venue: a new track, crowd and systems, the race
+ * reset on the new grid, and that venue's own best lap and sector records.
+ */
+export function setVenue(game, venueId) {
+  const venue = venueById(venueId);
+  game.venue = venue;
+  game.track = buildTrack(venue.controlPoints);
+  game.race = createRace(game.track, game.cars);
+  game.event = flavorEvent(venue, chooseEvent(game.rng));
+  game.systems = createSystems(game);
+  game.crowd = createCrowd(game.track, venue);
+  game.rituals = createRituals();
+  game.bestLapMs = readBestLap(venue.id);
+  game.bestSectors = readBestSectors(venue.id);
+  resetGame(game);
+  return venue;
+}
+
+export function readBestLap(venueId = DEFAULT_VENUE_ID) {
   try {
-    return Number.parseInt(window.localStorage.getItem(BEST_LAP_KEY) ?? '0', 10) || 0;
+    return Number.parseInt(window.localStorage.getItem(bestLapKeyFor(venueId)) ?? '0', 10) || 0;
   } catch {
     return 0;
   }
 }
 
-export function saveBestLap(value) {
+export function saveBestLap(value, venueId = DEFAULT_VENUE_ID) {
   try {
-    window.localStorage.setItem(BEST_LAP_KEY, String(value));
+    window.localStorage.setItem(bestLapKeyFor(venueId), String(value));
   } catch {
     // Storage can be off (private windows): the best lap then lasts this visit only.
+  }
+}
+
+/** The venue's best sector splits ({ s1, s2 } in ms, or { s1: 0, s2: 0 }). */
+export function readBestSectors(venueId = DEFAULT_VENUE_ID) {
+  try {
+    const raw = window.localStorage.getItem(bestSectorsKeyFor(venueId));
+    if (!raw) return { s1: 0, s2: 0 };
+    const parsed = JSON.parse(raw);
+    return { s1: parsed.s1 | 0, s2: parsed.s2 | 0 };
+  } catch {
+    return { s1: 0, s2: 0 };
+  }
+}
+
+export function saveBestSectors(sectors, venueId = DEFAULT_VENUE_ID) {
+  try {
+    window.localStorage.setItem(bestSectorsKeyFor(venueId), JSON.stringify({ s1: sectors.s1 | 0, s2: sectors.s2 | 0 }));
+  } catch {
+    // Storage can be off: the splits then last this visit only.
   }
 }
 
@@ -77,6 +129,7 @@ export function autopilotInput(game, carIndex) {
  */
 export function stepGame(game, playerInput, dt) {
   const { track, cars, race, particles } = game;
+  const player = game.player;
   for (let i = 0; i < cars.length; i += 1) {
     const car = cars[i];
     if (car.finished) continue;
@@ -94,10 +147,33 @@ export function stepGame(game, playerInput, dt) {
     if (!fx.offTrack && Math.abs(fx.lateral) > kerbEdge - 14 && car.speedKmh > 200 && game.rng() < 0.5) {
       spawnKerbSparks(particles, car, fx.lateral > 0 ? 1 : -1);
     }
+    // The player's drift score: points bank when the drift ends.
+    if (i === 0) updateDrift(game.rituals, fx.drifting, car.speedKmh, dt, race.clockMs);
   }
   updateSystems(game, dt);
+  const lapsBefore = player.lapTimesMs.length;
+  const storedBestBefore = game.bestLapMs;
   updateRace(race, dt);
   computePositions(race);
+  // Rituals that read the finished step: sector splits off the player's lap
+  // distance, the overtake callout off the new positions, and the crowd's reaction.
+  updateSectors(game.rituals, player.totalDist, player.lapStartMs, race.clockMs, track.totalLength, game.bestSectors);
+  const overtook = updateOvertake(game.rituals, player.position, race.clockMs);
+  // A lap just completed that beats the venue record banks its sector splits, so
+  // the next lap's deltas compare against it.
+  if (player.lapTimesMs.length > lapsBefore) {
+    const lastLap = player.lapTimesMs[player.lapTimesMs.length - 1];
+    if (storedBestBefore === 0 || lastLap < storedBestBefore) {
+      game.bestLapMs = lastLap;
+      saveBestLap(lastLap, game.venue.id);
+      const best = recordLapSectors(game.rituals, lastLap, game.rituals.sectors.lapS1Ms, storedBestBefore);
+      if (best) {
+        game.bestSectors = best;
+        saveBestSectors(best, game.venue.id);
+      }
+    }
+  }
+  updateCrowd(game, dt, !!overtook);
   particles.update(dt);
 }
 
@@ -105,8 +181,9 @@ export function stepGame(game, playerInput, dt) {
 export function resetGame(game) {
   startRace(game.race);
   game.systems = createSystems(game);
-  // A fresh race gets fresh cut-ins; the camera choice carries over.
+  // A fresh race gets fresh cut-ins and rituals; the camera choice carries over.
   game.cutins = createCutins();
+  game.rituals = createRituals();
   for (const car of game.cars) {
     car.skillCd = 0;
     car.skillActive = 0;

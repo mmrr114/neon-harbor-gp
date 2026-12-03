@@ -9,15 +9,16 @@
 // PASS/FAIL in #status and document.title.
 import { STEP, TOTAL_LAPS } from './config.js';
 import { createRandom } from './random.js';
-import { createGame, readBestLap, resetGame, saveBestLap, stepGame } from './game.js';
+import { createGame, readBestLap, resetGame, saveBestLap, setVenue, stepGame } from './game.js';
 import { ACTION_CODEX, ACTION_CONFIRM, ACTION_ITEM, ACTION_PAUSE, ACTION_SKILL, ACTION_TAB_NEXT, ACTION_TAB_PREV, createInput } from './input.js';
 import { activateSkill, useItem } from './systems.js';
 import { createAudio } from './audio.js';
 import { toggleView, setView, VIEW_CHASE } from './chase.js';
 import { cutinSpec, triggerCutin } from './cutins.js';
-import { createRenderer, CODEX_TABS, SCREEN_CODEX, SCREEN_COUNTDOWN, SCREEN_GRID, SCREEN_OVERVIEW, SCREEN_PAUSED, SCREEN_RACE, SCREEN_RESULTS, SCREEN_TITLE } from './render.js';
+import { createRenderer, CODEX_TABS, SCREEN_CODEX, SCREEN_COUNTDOWN, SCREEN_GRID, SCREEN_OVERVIEW, SCREEN_PAUSED, SCREEN_RACE, SCREEN_RESULTS, SCREEN_TITLE, SCREEN_TRACKS } from './render.js';
 import { stageShot } from './shots.js';
 import { teleportCarToDistance } from './race.js';
+import { VENUES } from './venues.js';
 
 /** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
 const MAX_FRAME = 0.25;
@@ -27,13 +28,15 @@ const COUNTDOWN_MS = 3600;
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
 const selftest = params.get('selftest');
+const shotVenue = params.get('venue');
+const shotView = params.get('view');
 const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
 const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
 
 const canvas = document.getElementById('game');
 const status = document.getElementById('status');
 const game = createGame(seed);
-const renderer = createRenderer(canvas, game.track, createRandom(seed ^ 0x9e3779b9));
+const renderer = createRenderer(canvas, game, createRandom(seed ^ 0x9e3779b9));
 const audio = createAudio();
 
 // Runtime errors are collected for the scripted self-test (and visible in #status).
@@ -47,6 +50,7 @@ window.addEventListener('unhandledrejection', (event) => {
 
 let screen = SCREEN_TITLE;
 let codexTab = 0;
+let trackSelectIndex = VENUES.findIndex((v) => v.id === game.venue.id);
 let countdownMs = 0;
 let countdownLabel = '';
 let countdownAgeMs = 0;
@@ -65,7 +69,7 @@ function announce(message) {
 
 function backToTitle() {
   resetGame(game);
-  game.bestLapMs = readBestLap();
+  game.bestLapMs = readBestLap(game.venue.id);
   screen = SCREEN_TITLE;
   audio.idle();
   announce('Neon Harbor GP. Press Enter or click to race.');
@@ -104,7 +108,7 @@ function finishRace() {
   screen = SCREEN_RESULTS;
   if (game.player.bestLapMs > 0 && (game.bestLapMs === 0 || game.player.bestLapMs < game.bestLapMs)) {
     game.bestLapMs = game.player.bestLapMs;
-    saveBestLap(game.bestLapMs);
+    saveBestLap(game.bestLapMs, game.venue.id);
   }
   audio.idle();
   audio.fanfare();
@@ -132,12 +136,24 @@ function handleActions() {
   const actions = input.takeActions();
   if (actions & ACTION_CONFIRM) audio.ensure();
   if (screen === SCREEN_TITLE && (actions & ACTION_CONFIRM)) {
-    screen = SCREEN_OVERVIEW;
-    announce('Track overview. Harbour Loop, three laps, eight cars. Press Enter to see the grid.');
+    trackSelectIndex = VENUES.findIndex((v) => v.id === game.venue.id);
+    screen = SCREEN_TRACKS;
+    announce('Choose your venue. Three circuits, one coast. Arrow keys choose, Enter races here.');
   } else if (screen === SCREEN_TITLE && (actions & ACTION_CODEX)) {
     codexTab = 0;
     screen = SCREEN_CODEX;
     announce('Paddock codex. Teams and drivers, race queens, the circuit. Arrow keys switch tabs.');
+  } else if (screen === SCREEN_TRACKS && (actions & ACTION_TAB_NEXT)) {
+    trackSelectIndex = (trackSelectIndex + 1) % VENUES.length;
+  } else if (screen === SCREEN_TRACKS && (actions & ACTION_TAB_PREV)) {
+    trackSelectIndex = (trackSelectIndex + VENUES.length - 1) % VENUES.length;
+  } else if (screen === SCREEN_TRACKS && (actions & ACTION_CONFIRM)) {
+    setVenue(game, VENUES[trackSelectIndex].id);
+    screen = SCREEN_OVERVIEW;
+    announce(`Track overview. ${game.venue.name}, three laps, eight cars. Press Enter to see the grid.`);
+  } else if (screen === SCREEN_TRACKS && (actions & ACTION_PAUSE)) {
+    screen = SCREEN_TITLE;
+    announce('Neon Harbor GP. Press Enter or click to race.');
   } else if (screen === SCREEN_CODEX && (actions & ACTION_TAB_NEXT)) {
     codexTab = (codexTab + 1) % CODEX_TABS.length;
   } else if (screen === SCREEN_CODEX && (actions & ACTION_TAB_PREV)) {
@@ -231,6 +247,7 @@ function frame(now) {
     screen,
     nowMs: now,
     codexTab,
+    trackSelectIndex,
     countdownText: screen === SCREEN_COUNTDOWN ? countdownLabel : '',
     countdownAgeMs,
     bannerText,
@@ -240,9 +257,11 @@ function frame(now) {
 }
 
 function runShot(name) {
-  const scene = stageShot(name, game);
+  const scene = stageShot(name, game, { venue: shotVenue || undefined, view: shotView || undefined });
+  if (scene.venue) setVenue(game, scene.venue);
   if (scene.bestMs) game.bestLapMs = scene.bestMs;
   if (scene.view) setView(game, scene.view);
+  if (scene.trackSelectIndex !== undefined) trackSelectIndex = scene.trackSelectIndex;
   // A staged cut-in is already slid in: the wall clock barely moves between staging
   // and the two paints, so a live slide would leave it off-screen in the shot.
   if (scene.cutin) triggerCutin(game.cutins, cutinSpec(scene.cutin.kind, scene.cutin.driverIndex), game.race.clockMs, { instant: true });
@@ -261,6 +280,7 @@ function runShot(name) {
       screen,
       nowMs: performance.now(),
       codexTab,
+      trackSelectIndex,
       countdownText: '',
       countdownAgeMs: 0,
       bannerText: '',
@@ -270,7 +290,10 @@ function runShot(name) {
     });
     painted += 1;
     if (painted < 2) requestAnimationFrame(paint);
-    else window.__shotReady = true;
+    else {
+      window.__shotReady = true;
+      document.title = window.__gameErrors.length > 0 ? `SHOT ERRORS: ${window.__gameErrors.join('; ')}` : 'SHOT READY';
+    }
   }
   requestAnimationFrame(paint);
 }
@@ -291,6 +314,12 @@ window.__neonHarbor = {
   game,
   getScreen: () => screen,
   getView: () => game.view,
+  getVenue: () => game.venue.id,
+  setVenueById(id) {
+    setVenue(game, id);
+    trackSelectIndex = VENUES.findIndex((v) => v.id === game.venue.id);
+    return game.venue.id;
+  },
   dispatchKey,
   forceFinish() {
     teleportCarToDistance(game.race, game.player, game.track.totalLength * TOTAL_LAPS - 120);

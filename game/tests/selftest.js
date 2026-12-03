@@ -1,7 +1,8 @@
 // Scripted browser session, loaded by main.js only when ?selftest=1: drives the real game
-// through every screen with synthetic key events — title → overview → countdown → race
-// (with throttle, drift and boost) → pause → resume → results → title — and reports
-// PASS/FAIL in #status and document.title. Never loaded in normal play or in screenshots.
+// through every screen with synthetic key events — title → codex → track select →
+// overview → grid → countdown → race (with throttle, drift and boost) → pause →
+// resume → results → title — and reports PASS/FAIL in #status and document.title.
+// Never loaded in normal play or in screenshots.
 //
 // Frame-driven, not timer-driven: it waits on requestAnimationFrame ticks and on the
 // game's own clock, because in a software-rendered headless browser frames run in real
@@ -48,6 +49,19 @@ export async function runSelfTest(h) {
     }
     h.dispatchKey('Enter');
     await waitScreen('title', 'title after codex');
+    // The track select: Enter opens it, arrows cycle the three venues, Enter
+    // confirms the choice and lands on the overview.
+    h.dispatchKey('Enter');
+    await waitScreen('tracks', 'track select');
+    h.dispatchKey('ArrowRight');
+    await frames(3);
+    h.dispatchKey('ArrowRight', 'keyup');
+    h.dispatchKey('ArrowRight');
+    await frames(3);
+    h.dispatchKey('ArrowRight', 'keyup');
+    h.dispatchKey('ArrowLeft');
+    await frames(3);
+    h.dispatchKey('ArrowLeft', 'keyup');
     h.dispatchKey('Enter');
     await waitScreen('overview', 'overview');
     h.dispatchKey('Enter');
@@ -120,8 +134,8 @@ export async function runSelfTest(h) {
     h.dispatchKey('Enter');
     await waitScreen('title', 'title after results');
     if (window.__gameErrors.length > 0) fail(`runtime errors: ${window.__gameErrors.join('; ')}`);
-    window.__selftestResult = 'PASS: title>codex(6 tabs)>title>overview>grid>countdown>race(chase toggle)>pause>race skill+cut-in+item>results>title, 8 standings, 0 errors';
-    status.textContent = 'SELFTEST PASS: title>codex(6 tabs)>title>overview>grid>countdown>race(chase toggle)>pause>race skill+cut-in+item>results>title, 8 standings, 0 errors';
+    window.__selftestResult = 'PASS: title>codex(6 tabs)>title>tracks(3 venues)>overview>grid>countdown>race(chase toggle)>pause>race skill+cut-in+item>results>title, 8 standings, 0 errors';
+    status.textContent = 'SELFTEST PASS: title>codex(6 tabs)>title>tracks(3 venues)>overview>grid>countdown>race(chase toggle)>pause>race skill+cut-in+item>results>title, 8 standings, 0 errors';
     document.title = 'SELFTEST PASS';
   } catch (err) {
     if (!document.title.startsWith('SELFTEST FAIL')) {
