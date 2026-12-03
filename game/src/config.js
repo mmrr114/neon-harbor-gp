@@ -38,13 +38,13 @@ export const CAR = {
 /** One livery per car. Index 0 is the player. */
 export const LIVERIES = [
   { name: 'REN', color: '#19d3ff', accent: '#ffffff', number: '7' },
-  { name: 'SCARLET', color: '#ff2e88', accent: '#ffd7ea', number: '3' },
-  { name: 'VOLT', color: '#a6ff00', accent: '#1c2b00', number: '12' },
-  { name: 'EMBER', color: '#ff7a00', accent: '#fff1dd', number: '27' },
-  { name: 'HEX', color: '#8b5cff', accent: '#e6dcff', number: '44' },
-  { name: 'GOLD', color: '#ffd500', accent: '#3a2f00', number: '9' },
-  { name: 'CRIMSON', color: '#ff2b2b', accent: '#ffe0e0', number: '55' },
-  { name: 'TIDE', color: '#00e0b8', accent: '#00382e', number: '21' },
+  { name: 'SABLE', color: '#ff2e88', accent: '#ffd7ea', number: '3' },
+  { name: 'JUNO', color: '#a6ff00', accent: '#1c2b00', number: '12' },
+  { name: 'ROOK', color: '#ff7a00', accent: '#fff1dd', number: '27' },
+  { name: 'SERA', color: '#ff2b2b', accent: '#ffe0e0', number: '44' },
+  { name: 'AURELIO', color: '#ffd500', accent: '#3a2f00', number: '9' },
+  { name: 'ODETTE', color: '#8b5cff', accent: '#e6dcff', number: '55' },
+  { name: 'MARA', color: '#00e0b8', accent: '#00382e', number: '21' },
 ];
 
 export const PALETTE = {

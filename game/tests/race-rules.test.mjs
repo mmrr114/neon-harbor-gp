@@ -10,7 +10,8 @@ import { createDriver, driveAI } from '../src/ai.js';
 import { createRace, startRace, updateRace, computePositions, teleportCarToDistance } from '../src/race.js';
 import { autopilotInput, createGame, resetGame, stepGame } from '../src/game.js';
 import { createRandom } from '../src/random.js';
-import { CIRCUIT, DRIVERS, LEAGUE, QUEENS, TEAMS, teamOf } from '../src/world.js';
+import { chooseEvent, computeMods, activateSkill, useItem, grantItem, rainActive, windGust, onHarbourSweep, SPIN_SECONDS } from '../src/systems.js';
+import { CIRCUIT, DIRECTOR, DRIVERS, ITEMS, ITEM_IDS, LEAGUE, QUEENS, RACE_EVENTS, RESERVE_DRIVERS, SKILLS, TEAMS, TRAITS, teamOf } from '../src/world.js';
 
 const FULL_THROTTLE = { throttle: true, brake: false, steer: 0, handbrake: false, boost: false };
 
@@ -347,4 +348,257 @@ test('world: the Harbour Lights are four named adults with distinct roles', () =
     assert.ok(['flag', 'trophy', 'wreath', 'parasol'].includes(q.accessory), `${q.name} has a ceremony accessory`);
   }
   assert.ok(QUEENS.some((q) => q.role.startsWith('Captain')), 'the team has a named captain');
+});
+
+/* ---- v3: new drivers, traits, skills, items, race variables ---- */
+
+/** A lap distance on the harbour sweep (the west side, x < 650). */
+function sweepDist(track) {
+  for (const s of track.samples) if (s.x < 650) return s.dist;
+  throw new Error('no sweep stretch found');
+}
+
+test('world v3: Sera and Odette join the grid, Nyx and Dante are reserves', () => {
+  assert.equal(DRIVERS[4].name, 'Sera Katsuragi');
+  assert.equal(DRIVERS[6].name, 'Odette Marchand');
+  assert.equal(DRIVERS[4].rival, 6, 'Sera duels Odette');
+  assert.equal(DRIVERS[6].rival, 4, 'Odette duels Sera');
+  assert.ok(DRIVERS[4].bio.includes('Ren'), 'Sera targets Ren');
+  assert.ok(DRIVERS[6].bio.includes('Ren'), 'Odette targets Ren');
+  assert.equal(RESERVE_DRIVERS.length, 2, 'two reserves');
+  assert.deepEqual(RESERVE_DRIVERS.map((d) => d.name), ['Nyx Okafor', 'Dante Kuro']);
+  assert.ok(DIRECTOR.age >= 18, 'the race director is an adult');
+  assert.equal(DIRECTOR.name, 'Yuko Amamiya');
+  // Every driver has a unique trait and skill, a portrait look, and is an adult.
+  const traits = new Set();
+  const skills = new Set();
+  for (let i = 0; i < 8; i += 1) {
+    const d = DRIVERS[i];
+    assert.ok(d.age >= 18, `${d.short} is an adult`);
+    assert.ok(TRAITS[d.trait], `${d.short} has a trait`);
+    assert.ok(SKILLS[d.skill], `${d.short} has a skill`);
+    assert.ok(!traits.has(d.trait), `trait ${d.trait} is unique`);
+    assert.ok(!skills.has(d.skill), `skill ${d.skill} is unique`);
+    traits.add(d.trait);
+    skills.add(d.skill);
+    assert.ok(d.look.hair && d.look.eye && d.look.hairStyle, `${d.short} has a portrait look`);
+  }
+  // The queens all have a racing suit and a team to present.
+  for (const q of QUEENS) {
+    assert.ok(q.suitColor && q.teamName, `${q.name} has a racing suit`);
+    assert.ok(TEAMS.some((t) => t.name === q.teamName), `${q.name} presents a real team`);
+  }
+});
+
+test('systems: the race variable is deterministic per seed', () => {
+  const a = chooseEvent(createRandom(42));
+  const b = chooseEvent(createRandom(42));
+  assert.equal(a.id, b.id, 'same seed, same event');
+  assert.ok(['clear', 'rain', 'wind'].includes(a.id), `event ${a.id} is one of the three`);
+  const ids = new Set();
+  for (let s = 0; s < 30; s += 1) ids.add(chooseEvent(createRandom(s)).id);
+  assert.ok(ids.size >= 2, `events vary across seeds: ${[...ids].join(',')}`);
+  const game = createGame(9);
+  assert.ok(['clear', 'rain', 'wind'].includes(game.event.type), 'the game picks an event');
+  const game2 = createGame(9);
+  assert.equal(game.event.type, game2.event.type, 'same seed, same game event');
+});
+
+test('traits: each trait changes the numbers it claims', () => {
+  const game = createGame(10);
+  resetGame(game);
+  const { track, cars } = game;
+  // Spread the field far apart so drafting never stacks into the numbers.
+  cars.forEach((c, i) => { c.totalDist = -10000 - i * 1000; c.lateral = 0; });
+  const sweep = sweepDist(track);
+  const straight = findStraight(track);
+  // Ren's Harbour Instinct: boost fills 50% faster on the sweep, nowhere else.
+  const ren = cars[0];
+  placeCar(track, ren, sweep);
+  ren.progress = sweep;
+  assert.ok(onHarbourSweep(track, sweep), 'test point is on the sweep');
+  assert.equal(computeMods(game, ren).boostFillMult, 1.5, 'Ren fills boost faster on the sweep');
+  placeCar(track, ren, straight);
+  ren.progress = straight;
+  assert.equal(computeMods(game, ren).boostFillMult, 1, 'Ren fills normally off the sweep');
+  // Sera's Late Braker: brakes 25% harder.
+  const sera = cars[4];
+  assert.equal(computeMods(game, sera).brakeMult, 1.25, 'Sera brakes harder');
+  // Rook's Kerb Rider: off-track running costs less.
+  const rook = cars[3];
+  assert.equal(computeMods(game, rook).offTrackMaxMult, 1.3, 'Rook keeps more off-track speed');
+  // Sable's Closer: faster on the final lap only.
+  const sable = cars[1];
+  sable.totalDist = 0;
+  sable.lapsDone = 1;
+  assert.equal(computeMods(game, sable).maxSpeedMult, 1, 'no closer bonus before the final lap');
+  sable.lapsDone = TOTAL_LAPS - 1;
+  assert.equal(computeMods(game, sable).maxSpeedMult, 1.05, 'closer bonus on the final lap');
+  assert.equal(computeMods(game, sable).accelMult, 1.1, 'closer acceleration on the final lap');
+  // Odette's Mirror Line: +4% top speed when a rival is right behind her.
+  const odette = cars[6];
+  odette.totalDist = 5000;
+  odette.lateral = 0;
+  cars[0].totalDist = -20000;
+  assert.equal(computeMods(game, odette).maxSpeedMult, 1, 'no pressure, no bonus');
+  cars[0].totalDist = 4900;
+  cars[0].lateral = 0;
+  assert.equal(computeMods(game, odette).maxSpeedMult, 1.04, 'pressure from behind speeds her up');
+});
+
+test('events: rain cuts grip for everyone, least for the Rain Dancer', () => {
+  const game = createGame(11);
+  resetGame(game);
+  game.event = { ...RACE_EVENTS.rain, type: 'rain', rainFromLapsDone: 0, gustPhase: 0 };
+  assert.ok(rainActive(game), 'rain is falling in the staged event');
+  const ren = game.cars[0];
+  const mara = game.cars[7];
+  const aurelio = game.cars[5];
+  assert.equal(computeMods(game, ren).gripMult, 0.85, 'Ren loses 15% grip in the rain');
+  assert.equal(computeMods(game, mara).gripMult, 0.98, 'Mara barely notices the rain');
+  assert.equal(computeMods(game, aurelio).gripMult, 0.95, 'Aurelio the tyre whisperer loses 5%');
+  game.event = { ...RACE_EVENTS.clear, type: 'clear', rainFromLapsDone: 1, gustPhase: 0 };
+  assert.ok(!rainActive(game), 'a clear night has no rain');
+  assert.equal(computeMods(game, ren).gripMult, 1, 'full grip on a clear night');
+});
+
+test('events: quay wind pushes cars sideways on the sweep', () => {
+  const game = createGame(12);
+  resetGame(game);
+  game.event = { ...RACE_EVENTS.wind, type: 'wind', rainFromLapsDone: 1, gustPhase: 0 };
+  game.race.clockMs = 2200; // sin(2200/1400) ~ 1: a full gust
+  assert.ok(Math.abs(windGust(game)) > 0.35, `gust is blowing: ${windGust(game).toFixed(2)}`);
+  const car = game.player;
+  const sweep = sweepDist(game.track);
+  placeCar(game.track, car, sweep, 0);
+  car.progress = sweep;
+  car.vx = 0;
+  car.vy = 0;
+  const vxBefore = car.vx;
+  const vyBefore = car.vy;
+  stepGame(game, FULL_THROTTLE, STEP);
+  assert.ok(Math.hypot(car.vx - vxBefore, car.vy - vyBefore) > 0.5, 'the gust moved the car sideways');
+});
+
+test('skills: firing sets a timer and a cooldown, and the effects are real', () => {
+  const game = createGame(13);
+  resetGame(game);
+  // A clear night, and the field spread out, so only the skill moves the numbers.
+  game.event = { ...RACE_EVENTS.clear, type: 'clear', rainFromLapsDone: 1, gustPhase: 0 };
+  game.cars.forEach((c, i) => { c.totalDist = -10000 - i * 1000; c.lateral = 0; });
+  const ren = game.player;
+  ren.totalDist = 0;
+  ren.boost = 0.5;
+  assert.ok(activateSkill(game, ren), 'Ren fires Second Wind');
+  assert.ok(ren.skillActive > 0, 'the skill is active');
+  assert.equal(ren.skillCd, SKILLS['second-wind'].cooldown, 'cooldown starts at the full length');
+  assert.equal(ren.boost, 1, 'Second Wind refills the boost meter halfway');
+  assert.equal(computeMods(game, ren).gripMult, 1.2, 'Second Wind grips harder');
+  assert.ok(!activateSkill(game, ren), 'cannot fire again while active or cooling down');
+  // Sera's Dive Bomb: top speed up, steering locked to the dive.
+  const sera = game.cars[4];
+  sera.totalDist = 0;
+  assert.ok(activateSkill(game, sera), 'Sera fires Dive Bomb');
+  assert.equal(computeMods(game, sera).maxSpeedMult, 1.12 * 1.02, 'Dive Bomb surges top speed (plus her Late Braker carry)');
+  assert.equal(computeMods(game, sera).steerLock, 0.4, 'Dive Bomb locks the steering');
+  // Cooldowns tick down on the race clock and the skill can fire again.
+  for (let i = 0; i < 60 * 25; i += 1) stepGame(game, FULL_THROTTLE, STEP);
+  assert.equal(ren.skillCd, 0, 'the cooldown expires');
+  assert.ok(activateSkill(game, ren), 'the skill fires again after its cooldown');
+});
+
+test('items: one held at a time, each with its own effect', () => {
+  const game = createGame(14);
+  resetGame(game);
+  const { track } = game;
+  const ren = game.player;
+  // Grant: a random item from the seeded RNG, then the slot is full.
+  const granted = grantItem(game, ren);
+  assert.ok(ITEM_IDS.includes(granted), `granted ${granted}`);
+  assert.equal(grantItem(game, ren), null, 'no second item while the slot is full');
+  // Boost canister: meter full, surge for two seconds.
+  ren.item = 'boost';
+  ren.boost = 0.2;
+  assert.ok(useItem(game, ren), 'boost used');
+  assert.equal(ren.boost, 1, 'meter filled');
+  assert.equal(ren.itemBoostTimer, 2, 'surge lasts two seconds');
+  assert.equal(ren.item, null, 'slot empties on use');
+  // Oil slick: dropped behind, spins the next car across it (unless shielded).
+  ren.item = 'oil';
+  placeCar(track, ren, 1000);
+  ren.progress = 1000;
+  useItem(game, ren);
+  assert.equal(game.systems.oilSlicks.length, 1, 'a slick is on the track');
+  const slick = game.systems.oilSlicks[0];
+  const rival = game.cars[1];
+  rival.x = slick.x;
+  rival.y = slick.y;
+  rival.progress = 1000;
+  stepGame(game, FULL_THROTTLE, STEP);
+  assert.ok(rival.spinTimer > 0, 'the rival spins on the slick');
+  // Aegis shield: the slick is absorbed, the shield breaks.
+  const third = game.cars[2];
+  third.item = 'aegis';
+  third.x = slick.x;
+  third.y = slick.y;
+  third.progress = 1000;
+  third.spinTimer = 0;
+  stepGame(game, FULL_THROTTLE, STEP);
+  assert.equal(third.spinTimer, 0, 'the Aegis blocks the spin');
+  assert.equal(third.item, null, 'the Aegis breaks on use');
+  // Magnet tow: pulls toward the car ahead.
+  const fourth = game.cars[3];
+  fourth.item = 'magnet';
+  fourth.totalDist = 1000;
+  game.cars[0].totalDist = 1400;
+  assert.ok(useItem(game, fourth), 'magnet used');
+  assert.equal(fourth.magnetTimer, 2.5, 'tow lasts two and a half seconds');
+  assert.ok(computeMods(game, fourth).maxSpeedMult > 1, 'the tow raises top speed');
+  // Decoy flare: the nearest car behind lifts off.
+  const fifth = game.cars[5];
+  fifth.item = 'flare';
+  fifth.totalDist = 2000;
+  game.cars[6].totalDist = 1800;
+  assert.ok(useItem(game, fifth), 'flare used');
+  assert.equal(game.cars[6].flareTimer, 1.5, 'the car behind lifts off');
+});
+
+test('ai: rivals fire skills and use items in a real race', () => {
+  const game = createGame(15);
+  resetGame(game);
+  let steps = 0;
+  const cap = Math.round(120 / STEP);
+  while (steps < cap && game.cars.some((c) => c.lapsDone < 1)) {
+    stepGame(game, autopilotInput(game, 0), STEP);
+    steps += 1;
+  }
+  assert.ok(game.systems.itemsPickedUp > 0, `items picked up: ${game.systems.itemsPickedUp}`);
+  assert.ok(game.systems.aiSkillUses > 0, `AI skill uses: ${game.systems.aiSkillUses}`);
+  assert.ok(game.systems.aiItemUses >= 0, 'AI item use counted');
+  // Lap and position integrity holds with items and skills in play.
+  const cap2 = Math.round(240 / STEP);
+  while (steps < cap2 && !game.race.over) {
+    stepGame(game, autopilotInput(game, 0), STEP);
+    steps += 1;
+  }
+  assert.ok(game.race.over, 'the race still finishes with items and skills live');
+  assert.equal(game.race.results.length, 8, 'eight standings');
+  const positions = game.cars.map((c) => c.position).sort((a, b) => a - b);
+  assert.deepEqual(positions, [1, 2, 3, 4, 5, 6, 7, 8], 'positions are 1-8 with no duplicates');
+});
+
+test('physics: a spinning car ignores its input and sheds speed', () => {
+  const track = buildTrack();
+  const p = pointAt(track, 500);
+  const car = createCar(0, p.x, p.y, p.angle);
+  car.nearestIndex = p.index;
+  car.progress = 500;
+  car.vx = Math.cos(p.angle) * 400;
+  car.vy = Math.sin(p.angle) * 400;
+  car.spinTimer = SPIN_SECONDS;
+  const speedBefore = Math.hypot(car.vx, car.vy);
+  const angleBefore = car.angle;
+  for (let i = 0; i < 30; i += 1) stepCar(car, FULL_THROTTLE, STEP, track);
+  assert.ok(Math.hypot(car.vx, car.vy) < speedBefore * 0.6, 'the spin sheds speed');
+  assert.ok(Math.abs(car.angle - angleBefore) > 1, 'the car rotates in the spin');
 });

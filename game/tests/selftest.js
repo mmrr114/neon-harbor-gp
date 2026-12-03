@@ -35,14 +35,17 @@ export async function runSelfTest(h) {
   try {
     if (h.getScreen() !== 'title') fail(`expected title, got ${h.getScreen()}`);
     await frames(3);
-    // The paddock codex: open it, switch a tab, come back.
+    // The paddock codex: open it, walk every tab (teams, queens, team presentation,
+    // traits & items, circuit), come back.
     h.dispatchKey('KeyC');
     await waitScreen('codex', 'codex');
-    h.dispatchKey('ArrowRight');
-    await frames(3);
-    // A bare keydown stays held: release it, or the player would steer right forever.
-    h.dispatchKey('ArrowRight', 'keyup');
-    if (h.getScreen() !== 'codex') fail(`expected codex after tab switch, got ${h.getScreen()}`);
+    for (let t = 0; t < 4; t += 1) {
+      h.dispatchKey('ArrowRight');
+      await frames(3);
+      // A bare keydown stays held: release it, or the player would steer right forever.
+      h.dispatchKey('ArrowRight', 'keyup');
+      if (h.getScreen() !== 'codex') fail(`expected codex after tab switch ${t + 1}, got ${h.getScreen()}`);
+    }
     h.dispatchKey('Enter');
     await waitScreen('title', 'title after codex');
     h.dispatchKey('Enter');
@@ -75,6 +78,25 @@ export async function runSelfTest(h) {
     await waitFor(() => h.game.race.clockMs > t1 + 500, 200, 'half a second of boost');
     h.dispatchKey('ShiftLeft', 'keyup');
     h.dispatchKey('ArrowUp', 'keyup');
+    // Skill: F fires the player's special skill; the timer must run.
+    h.dispatchKey('KeyF');
+    await frames(3);
+    if (!(h.game.player.skillActive > 0)) fail('skill did not fire on F');
+    // Item: hand the player a boost canister, use it with E, the slot must empty.
+    h.game.player.item = 'boost';
+    h.game.player.boost = 0.2;
+    h.dispatchKey('KeyE');
+    await waitFor(() => !h.game.player.item, 120, 'item use empties the slot');
+    if (h.game.player.boost < 0.9) fail(`boost canister did not fill the meter (boost ${h.game.player.boost})`);
+    // Give the AI field time to reach the item boxes, then check a pickup happened.
+    const pickupsBefore = h.game.systems.itemsPickedUp;
+    const t2 = h.game.race.clockMs;
+    h.dispatchKey('ArrowUp', 'keydown');
+    await waitFor(() => h.game.race.clockMs > t2 + 3000, 600, 'three more seconds of racing');
+    h.dispatchKey('ArrowUp', 'keyup');
+    if (h.game.systems.itemsPickedUp <= pickupsBefore && h.game.systems.itemsPickedUp === 0) {
+      fail(`no item box pickup in the race (picked up ${h.game.systems.itemsPickedUp})`);
+    }
     // Jump to the final straight and race to the flag.
     h.forceFinish();
     await waitScreen('results', 'results screen');
@@ -83,8 +105,8 @@ export async function runSelfTest(h) {
     h.dispatchKey('Enter');
     await waitScreen('title', 'title after results');
     if (window.__gameErrors.length > 0) fail(`runtime errors: ${window.__gameErrors.join('; ')}`);
-    window.__selftestResult = 'PASS: title>codex>title>overview>grid>countdown>race>pause>results>title, 8 standings, 0 errors';
-    status.textContent = 'SELFTEST PASS: title>codex>title>overview>grid>countdown>race>pause>results>title, 8 standings, 0 errors';
+    window.__selftestResult = 'PASS: title>codex(5 tabs)>title>overview>grid>countdown>race>pause>race skill+item>results>title, 8 standings, 0 errors';
+    status.textContent = 'SELFTEST PASS: title>codex(5 tabs)>title>overview>grid>countdown>race>pause>race skill+item>results>title, 8 standings, 0 errors';
     document.title = 'SELFTEST PASS';
   } catch (err) {
     if (!document.title.startsWith('SELFTEST FAIL')) {

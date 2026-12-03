@@ -10,7 +10,8 @@
 import { STEP, TOTAL_LAPS } from './config.js';
 import { createRandom } from './random.js';
 import { createGame, readBestLap, resetGame, saveBestLap, stepGame } from './game.js';
-import { ACTION_CODEX, ACTION_CONFIRM, ACTION_PAUSE, ACTION_TAB_NEXT, ACTION_TAB_PREV, createInput } from './input.js';
+import { ACTION_CODEX, ACTION_CONFIRM, ACTION_ITEM, ACTION_PAUSE, ACTION_SKILL, ACTION_TAB_NEXT, ACTION_TAB_PREV, createInput } from './input.js';
+import { activateSkill, useItem } from './systems.js';
 import { createAudio } from './audio.js';
 import { createRenderer, CODEX_TABS, SCREEN_CODEX, SCREEN_COUNTDOWN, SCREEN_GRID, SCREEN_OVERVIEW, SCREEN_PAUSED, SCREEN_RACE, SCREEN_RESULTS, SCREEN_TITLE } from './render.js';
 import { stageShot } from './shots.js';
@@ -49,6 +50,7 @@ let countdownLabel = '';
 let countdownAgeMs = 0;
 let bannerText = '';
 let bannerUntilMs = 0;
+let bannerDirector = false;
 let finalLapAnnounced = false;
 let accumulator = 0;
 let last = performance.now();
@@ -70,12 +72,26 @@ function startCountdown() {
   resetGame(game);
   finalLapAnnounced = false;
   bannerText = '';
+  bannerDirector = false;
   countdownMs = COUNTDOWN_MS;
   countdownLabel = '3';
   countdownAgeMs = 0;
   screen = SCREEN_COUNTDOWN;
   audio.countBeep(false);
   announce('Countdown. Three, two, one, go.');
+}
+
+/** The race director announces tonight's race variable as the lights go out. */
+function announceEvent() {
+  const event = game.event;
+  bannerText = event.type === 'rain'
+    ? 'HARBOUR RAIN FROM LAP 2'
+    : event.type === 'wind'
+      ? 'QUAY WIND TONIGHT'
+      : 'CLEAR NIGHT — FASTEST LAPS';
+  bannerDirector = true;
+  bannerUntilMs = performance.now() + 3500;
+  announce(`Race control: ${event.name}. ${event.short}`);
 }
 
 function finishRace() {
@@ -133,6 +149,10 @@ function handleActions() {
     screen = SCREEN_PAUSED;
     audio.idle();
     announce('Paused.');
+  } else if (screen === SCREEN_RACE && (actions & ACTION_SKILL)) {
+    activateSkill(game, game.player);
+  } else if (screen === SCREEN_RACE && (actions & ACTION_ITEM)) {
+    useItem(game, game.player);
   } else if (screen === SCREEN_PAUSED && (actions & ACTION_PAUSE)) {
     screen = SCREEN_RACE;
     announce('Racing.');
@@ -150,6 +170,7 @@ function stepRace(dt) {
   if (player.lapsDone === TOTAL_LAPS - 1 && !player.finished && !finalLapAnnounced) {
     finalLapAnnounced = true;
     bannerText = 'FINAL LAP';
+    bannerDirector = false;
     bannerUntilMs = performance.now() + 2500;
   }
   if (game.race.over) finishRace();
@@ -172,6 +193,7 @@ function frame(now) {
     }
     if (countdownMs <= 0) {
       screen = SCREEN_RACE;
+      announceEvent();
       announce('Go! Three laps.');
     }
     updateCamera(dt);
@@ -195,6 +217,7 @@ function frame(now) {
     countdownText: screen === SCREEN_COUNTDOWN ? countdownLabel : '',
     countdownAgeMs,
     bannerText,
+    bannerDirector,
     bannerUntilMs,
   });
 }
@@ -203,6 +226,7 @@ function runShot(name) {
   const scene = stageShot(name, game);
   if (scene.bestMs) game.bestLapMs = scene.bestMs;
   screen = scene.screen;
+  codexTab = scene.codexTab ?? 0;
   // The live loop's camera follow never runs in shot mode, so snap the camera to the
   // player here — otherwise a staged race frame shows empty track where the cars were.
   // The start shot is framed a little tighter so the pack reads at thumbnail size.
@@ -219,6 +243,7 @@ function runShot(name) {
       countdownText: '',
       countdownAgeMs: 0,
       bannerText: '',
+      bannerDirector: false,
       bannerUntilMs: 0,
       zoom,
     });

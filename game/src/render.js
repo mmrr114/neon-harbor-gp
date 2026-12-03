@@ -1,14 +1,17 @@
 // Everything on screen. The static harbour — water, land, asphalt, kerbs, grandstands,
-// cranes, billboards, floodlights, pit buildings — is painted once to an offscreen
-// canvas; each frame draws that canvas through the camera transform, then the animated
-// water shimmer and crowd wave, the cars, particles and HUD. Screens: title, track
-// overview, pre-race grid, paddock codex, countdown, race, pause, results (podium).
+// cranes, floodlights, pit buildings — is painted once to an offscreen canvas; the neon
+// billboards live on a second layer of their own (see below), so they can be kept out of
+// the race scene where the HUD sits over the world. Each frame draws that canvas through
+// the camera transform, then the animated water shimmer and crowd wave, the cars,
+// particles and HUD. Screens: title, track overview, pre-race grid, paddock codex,
+// countdown, race, pause, results (podium).
 
 import { CAR, GAME_TITLE, LIVERIES, PALETTE, FONT, TRACK_NAME, TOTAL_LAPS, TRACK_WIDTH, VIEW, WORLD } from './config.js';
 import { formatClock, formatTime } from './race.js';
 import { pointAt } from './track.js';
-import { CIRCUIT, DRIVERS, LEAGUE, QUEENS, TEAMS } from './world.js';
-import { drawLaurel, drawQueenPlate, drawQueenPortrait } from './queens.js';
+import { CIRCUIT, DIRECTOR, DRIVERS, ITEMS, LEAGUE, QUEENS, RACE_EVENTS, RESERVE_DRIVERS, TEAMS, skillOf, traitOf } from './world.js';
+import { drawDirectorPortrait, drawDriverPortrait, drawLaurel, drawQueenPlate, drawQueenPortrait, drawQueenRacingPortrait } from './queens.js';
+import { rainActive, windGust } from './systems.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_OVERVIEW = 'overview';
@@ -19,7 +22,7 @@ export const SCREEN_RACE = 'race';
 export const SCREEN_PAUSED = 'paused';
 export const SCREEN_RESULTS = 'results';
 
-export const CODEX_TABS = ['TEAMS & DRIVERS', 'RACE QUEENS', 'THE CIRCUIT'];
+export const CODEX_TABS = ['TEAMS & DRIVERS', 'RACE QUEENS', 'TEAM PRESENTATION', 'TRAITS & ITEMS', 'THE CIRCUIT'];
 
 function ordinal(n) {
   return n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`;
@@ -67,6 +70,14 @@ function wrapText(ctx, str, maxW) {
   }
   if (line) lines.push(line);
   return lines;
+}
+
+/** Shorten `str` with an ellipsis until it fits `maxW` (canvas measure). */
+function truncate(ctx, str, maxW) {
+  if (ctx.measureText(str).width <= maxW) return str;
+  let s = str;
+  while (s.length > 1 && ctx.measureText(`${s}…`).width > maxW) s = s.slice(0, -1);
+  return `${s}…`;
 }
 
 /** A small chequered flag, drawn at (x, y) with square size `s`. */
@@ -190,6 +201,15 @@ export function createRenderer(canvas, track, rng) {
   trackCanvas.width = WORLD.width;
   trackCanvas.height = WORLD.height;
   const t = trackCanvas.getContext('2d');
+
+  // Neon billboards live on their own layer: the race HUD sits over the world, so a
+  // billboard can drift under a HUD panel or the minimap as the camera follows the
+  // cars. The layer is composited into the overview and grid backdrops, never the
+  // race scene, so no billboard can hide behind — or poke out from under — a HUD panel.
+  const billboardCanvas = document.createElement('canvas');
+  billboardCanvas.width = WORLD.width;
+  billboardCanvas.height = WORLD.height;
+  const b = billboardCanvas.getContext('2d');
 
   // Water everywhere, then the landmass, then the harbour basin cut into its west side.
   const water = t.createLinearGradient(0, 0, WORLD.width, WORLD.height);
@@ -384,14 +404,15 @@ export function createRenderer(canvas, track, rng) {
     t.arc(mx + p.nx * side * -30, my + p.ny * side * -30, 6, 0, Math.PI * 2);
     t.fill();
   }
-  // Neon billboards: event and team names around the district. The grid screen's
-  // camera looks at the start straight, so none of these may sit behind the queens:
+  // Neon billboards: event and team names around the district, on the billboard
+  // layer (never drawn in the race scene — see above). The grid screen's camera
+  // looks at the start straight, so none of these may sit behind the queens:
   // the event billboard lives in the central infield, NIGHTFORGE on the north-west quay.
-  drawBillboard(t, 1650, 1150, 300, 46, 0, 'NEON HARBOR GP', PALETTE.cyan);
-  drawBillboard(t, 2430, 700, 260, 44, Math.PI / 2, 'SCARLET UNION', '#ff2e88');
-  drawBillboard(t, 900, 240, 260, 44, 0, 'VOLT FORGE', '#a6ff00');
-  drawBillboard(t, 250, 500, 260, 44, Math.PI / 2, 'NIGHTFORGE', '#8b5cff');
-  drawBillboard(t, 2200, 1480, 300, 44, 0, 'HARBOUR LIGHTS', PALETTE.gold);
+  drawBillboard(b, 1650, 1150, 300, 46, 0, 'NEON HARBOR GP', PALETTE.cyan);
+  drawBillboard(b, 2430, 700, 260, 44, Math.PI / 2, 'SCARLET UNION', '#ff2e88');
+  drawBillboard(b, 900, 240, 260, 44, 0, 'VOLT FORGE', '#a6ff00');
+  drawBillboard(b, 250, 500, 260, 44, Math.PI / 2, 'NIGHTFORGE', '#8b5cff');
+  drawBillboard(b, 2200, 1480, 300, 44, 0, 'HARBOUR LIGHTS', PALETTE.gold);
   // Grandstands along the start straight and the top straight.
   for (const g of GRANDSTANDS) drawGrandstand(t, rng, g);
   // Cranes and containers on the west quay.
@@ -680,14 +701,65 @@ export function createRenderer(canvas, track, rng) {
   }
 
   function drawRaceScene(game, zoom, camX, camY, nowMs = 0) {
+    // No billboards here: the race HUD sits over the world, and a billboard would
+    // drift under a HUD panel or the minimap as the camera follows the cars.
     ctx.setTransform(zoom, 0, 0, zoom, VIEW.width / 2 - camX * zoom, VIEW.height / 2 - camY * zoom);
     ctx.drawImage(trackCanvas, 0, 0);
     drawWaterShimmer(nowMs);
     drawCrowdWave(nowMs);
+    // Item boxes: glowing crates on the racing line (inactive ones are respawning).
+    if (game.systems) {
+      for (const box of game.systems.boxes) {
+        if (!box.active) continue;
+        const pulse = 0.65 + 0.35 * Math.sin(nowMs / 240 + box.dist);
+        ctx.save();
+        ctx.translate(box.x, box.y);
+        ctx.shadowColor = '#19d3ff';
+        ctx.shadowBlur = 14 * pulse;
+        ctx.fillStyle = 'rgba(10, 20, 36, 0.9)';
+        roundRect(ctx, -13, -13, 26, 26, 5);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = '#19d3ff';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.font = '800 16px ' + FONT;
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('?', 0, 1);
+        ctx.restore();
+      }
+      // Oil slicks: dark, rainbow-edged patches on the asphalt.
+      for (const slick of game.systems.oilSlicks) {
+        ctx.save();
+        ctx.translate(slick.x, slick.y);
+        ctx.fillStyle = 'rgba(12, 10, 16, 0.92)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 30, 18, 0.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(139, 92, 255, 0.7)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(25, 211, 255, 0.4)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 22, 12, 0.4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
     game.particles.draw(ctx);
     const ordered = [...game.cars].sort((a, b) => (a === game.player ? 1 : 0) - (b === game.player ? 1 : 0));
     for (const car of ordered) {
       drawCar(car.x, car.y, car.angle, 1, LIVERIES[car.liveryIndex], car.boosting, car.braking);
+      // A shield (Aegis or Iron Curtain) reads as a gold ring around the car.
+      if (car.shield) {
+        ctx.strokeStyle = 'rgba(242, 201, 76, 0.75)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(car.x, car.y, 27, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
@@ -698,6 +770,7 @@ export function createRenderer(canvas, track, rng) {
     const oy = (VIEW.height - WORLD.height * scale) / 2;
     ctx.setTransform(scale, 0, 0, scale, ox, oy);
     ctx.drawImage(trackCanvas, 0, 0);
+    ctx.drawImage(billboardCanvas, 0, 0);
     for (const car of game.cars) {
       drawCar(car.x, car.y, car.angle, 1, LIVERIES[car.liveryIndex], false, false);
     }
@@ -722,12 +795,48 @@ export function createRenderer(canvas, track, rng) {
     ctx.fillRect(0, VIEW.height - 110, VIEW.width, 110);
   }
 
+  /** Race-variable weather, drawn in screen space over the race view: a wet sheen
+   * and rain streaks for Harbour Rain, sideways streaks for a Quay Wind gust. */
+  function drawWeatherOverlay(game, nowMs) {
+    if (game.event.type === 'rain' && rainActive(game)) {
+      const sheen = ctx.createLinearGradient(0, 0, 0, VIEW.height);
+      sheen.addColorStop(0, 'rgba(120, 170, 255, 0.07)');
+      sheen.addColorStop(1, 'rgba(120, 170, 255, 0.03)');
+      ctx.fillStyle = sheen;
+      ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+      ctx.strokeStyle = 'rgba(180, 210, 255, 0.45)';
+      ctx.lineWidth = 1.2;
+      for (let i = 0; i < 60; i += 1) {
+        const x = (i * 97 + nowMs * 0.35) % 1000;
+        const y = (i * 53 + nowMs * 0.9) % 580;
+        ctx.beginPath();
+        ctx.moveTo(x, y - 40);
+        ctx.lineTo(x - 6, y - 22);
+        ctx.stroke();
+      }
+    } else if (game.event.type === 'wind' && Math.abs(windGust(game)) > 0.35) {
+      ctx.strokeStyle = 'rgba(220, 230, 255, 0.28)';
+      ctx.lineWidth = 1.5;
+      for (let i = 0; i < 10; i += 1) {
+        const y = (i * 53 + 40) % 540;
+        const x = (i * 211 + nowMs * 0.9) % 1100 - 70;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + 46, y + 3);
+        ctx.stroke();
+      }
+    }
+  }
+
   function panel(x, y, w, h) {
     ctx.fillStyle = PALETTE.panel;
     roundRect(ctx, x, y, w, h, 10);
     ctx.fill();
   }
 
+  /** The HUD, in clean zones: left = position tower with trait icons; top-centre =
+   * clock, lap time and the race-variable chip; right = speed, boost, the skill icon
+   * with its cooldown radial and the item slot; bottom = lap times and minimap. */
   function drawHud(game) {
     const player = game.player;
     const race = game.race;
@@ -736,7 +845,7 @@ export function createRenderer(canvas, track, rng) {
     text(ctx, ordinal(player.position), 28, 52, '800 36px ' + FONT, '#ffffff');
     text(ctx, `/ ${game.cars.length}`, 28 + ctx.measureText(ordinal(player.position)).width + 8, 52, '600 18px ' + FONT, PALETTE.muted);
     text(ctx, player.finished ? 'FINISH' : `LAP ${Math.min(player.lapsDone + 1, TOTAL_LAPS)}/${TOTAL_LAPS}`, 28, 82, '700 17px ' + FONT, PALETTE.gold);
-    // Left edge: position tower — running order 1-8 with team colours.
+    // Left edge: position tower — running order 1-8 with team colours and trait icons.
     const order = [...game.cars].sort((a, b) => a.position - b.position);
     panel(14, 108, 122, 8 * 17 + 10);
     order.forEach((car, i) => {
@@ -752,11 +861,45 @@ export function createRenderer(canvas, track, rng) {
       ctx.arc(44, y - 3, 4.5, 0, Math.PI * 2);
       ctx.fill();
       text(ctx, DRIVERS[car.liveryIndex].short, 54, y + 2, '700 11px ' + FONT, car === player ? PALETTE.cyan : '#e8e6da');
+      // Trait icon: a small gold-ringed letter at the row's right end.
+      const trait = traitOf(car.liveryIndex);
+      ctx.strokeStyle = PALETTE.gold;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(126, y - 3, 6.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.font = '800 8px ' + FONT;
+      ctx.fillStyle = PALETTE.gold;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(trait.icon, 126, y - 2.5);
     });
-    // Top-centre: race clock and current lap.
+    // Top-centre: race clock, current lap, and the race-variable chip.
     const lapMs = race.started ? race.clockMs - player.lapStartMs : 0;
     text(ctx, formatClock(race.clockMs), VIEW.width / 2, 40, '700 26px ' + FONT, '#ffffff', 'center');
     text(ctx, race.started ? `LAP TIME ${formatTime(lapMs)}` : 'READY', VIEW.width / 2, 64, '600 13px ' + FONT, PALETTE.muted, 'center');
+    const eventColor = game.event.type === 'rain' ? PALETTE.cyan : game.event.type === 'wind' ? PALETTE.gold : '#a6ff00';
+    const eventLabel = game.event.type === 'rain' && !rainActive(game) ? 'HARBOUR RAIN · FROM LAP 2' : game.event.name;
+    ctx.fillStyle = 'rgba(8, 14, 26, 0.78)';
+    roundRect(ctx, VIEW.width / 2 - 96, 70, 192, 18, 9);
+    ctx.fill();
+    ctx.strokeStyle = eventColor;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = eventColor;
+    ctx.beginPath();
+    ctx.arc(VIEW.width / 2 - 84, 79, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    text(ctx, eventLabel, VIEW.width / 2 + 4, 79, '800 10px ' + FONT, eventColor, 'center', 'middle');
+    // Skill and item toasts under the clock.
+    if (game.systems) {
+      if (game.systems.skillBanner && race.clockMs < game.systems.skillBanner.untilMs) {
+        text(ctx, game.systems.skillBanner.text, VIEW.width / 2, 112, '800 16px ' + FONT, PALETTE.gold, 'center');
+      }
+      if (game.systems.itemToast && race.clockMs < game.systems.itemToast.untilMs) {
+        text(ctx, game.systems.itemToast.text, VIEW.width / 2, 132, '700 13px ' + FONT, PALETTE.cyan, 'center');
+      }
+    }
     // Top-right: speed and boost.
     panel(VIEW.width - 186, 12, 172, 86);
     text(ctx, String(player.speedKmh), VIEW.width - 28, 52, '800 36px ' + FONT, '#ffffff', 'right');
@@ -771,6 +914,68 @@ export function createRenderer(canvas, track, rng) {
       ctx.fill();
     }
     text(ctx, 'BOOST  [SHIFT]', VIEW.width - 100, 92, '600 11px ' + FONT, PALETTE.muted, 'center');
+    // Top-right, below the speed panel: the skill icon with its cooldown radial,
+    // and the item slot.
+    const skill = skillOf(0);
+    const scx = VIEW.width - 160;
+    const scy = 128;
+    ctx.fillStyle = 'rgba(8, 14, 26, 0.78)';
+    ctx.beginPath();
+    ctx.arc(scx, scy, 17, 0, Math.PI * 2);
+    ctx.fill();
+    if (player.skillActive > 0) {
+      ctx.strokeStyle = PALETTE.gold;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(scx, scy, 17, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (player.skillCd > 0) {
+      const frac = 1 - player.skillCd / skill.cooldown;
+      ctx.strokeStyle = 'rgba(25, 211, 255, 0.85)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(scx, scy, 17, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(scx, scy, 17, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = PALETTE.cyan;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(scx, scy, 17, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    text(ctx, skill.icon, scx, scy + 1, '800 14px ' + FONT, player.skillCd > 0 ? PALETTE.muted : '#ffffff', 'center', 'middle');
+    // A dark halo keeps the label readable when a rain streak passes behind the S.
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = 4;
+    text(ctx, 'SKILL [F]', scx, scy + 30, '600 10px ' + FONT, PALETTE.muted, 'center');
+    ctx.restore();
+    // Item slot: the held item's icon in its colour, or an empty dashed slot.
+    const icx = VIEW.width - 93;
+    const icy = 111;
+    ctx.fillStyle = 'rgba(8, 14, 26, 0.78)';
+    roundRect(ctx, icx, icy, 34, 34, 6);
+    ctx.fill();
+    if (player.item) {
+      const item = ITEMS[player.item];
+      ctx.strokeStyle = item.color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      text(ctx, item.icon, icx + 17, icy + 18, '800 16px ' + FONT, '#ffffff', 'center', 'middle');
+    } else {
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      text(ctx, '–', icx + 17, icy + 18, '700 14px ' + FONT, PALETTE.muted, 'center', 'middle');
+    }
+    text(ctx, 'ITEM [E]', icx + 17, scy + 30, '600 10px ' + FONT, PALETTE.muted, 'center');
     // Bottom-left: last and best lap.
     const last = player.lapTimesMs.length > 0 ? player.lapTimesMs[player.lapTimesMs.length - 1] : 0;
     const best = player.bestLapMs || game.bestLapMs;
@@ -812,9 +1017,10 @@ export function createRenderer(canvas, track, rng) {
     text(ctx, 'PRESS ENTER OR CLICK TO RACE', 430, 448, '800 22px ' + FONT, PALETTE.cyan, 'center');
     ctx.globalAlpha = 1;
     const best = game.bestLapMs;
-    text(ctx, best ? `BEST LAP  ${formatTime(best)}` : 'NO LAP SET YET — BE THE FIRST', VIEW.width / 2, 478, '600 14px ' + FONT, PALETTE.muted, 'center');
-    text(ctx, 'ARROWS / WASD DRIVE  •  SPACE HANDBRAKE  •  SHIFT BOOST  •  P PAUSE', VIEW.width / 2, 502, '600 12px ' + FONT, PALETTE.muted, 'center');
-    text(ctx, 'PRESS C — PADDOCK CODEX  •  TEAMS, DRIVERS & THE HARBOUR LIGHTS', VIEW.width / 2, 524, '600 12px ' + FONT, PALETTE.gold, 'center');
+    text(ctx, best ? `BEST LAP  ${formatTime(best)}` : 'NO LAP SET YET — BE THE FIRST', VIEW.width / 2, 472, '600 14px ' + FONT, PALETTE.muted, 'center');
+    text(ctx, 'SEASON 3 · NEW ON THE GRID — SERA KATSURAGI & ODETTE MARCHAND', VIEW.width / 2, 492, '700 13px ' + FONT, PALETTE.gold, 'center');
+    text(ctx, 'ARROWS / WASD DRIVE  •  SPACE HANDBRAKE  •  SHIFT BOOST  •  F SKILL  •  E ITEM  •  P PAUSE', VIEW.width / 2, 512, '600 12px ' + FONT, PALETTE.muted, 'center');
+    text(ctx, 'PRESS C — PADDOCK CODEX  •  TEAMS, DRIVERS & THE HARBOUR LIGHTS', VIEW.width / 2, 530, '600 12px ' + FONT, PALETTE.gold, 'center');
   }
 
   function drawOverview(game) {
@@ -838,6 +1044,7 @@ export function createRenderer(canvas, track, rng) {
     const zoom = 0.72;
     ctx.setTransform(zoom, 0, 0, zoom, VIEW.width / 2 - camX * zoom, VIEW.height / 2 - camY * zoom);
     ctx.drawImage(trackCanvas, 0, 0);
+    ctx.drawImage(billboardCanvas, 0, 0);
     drawWaterShimmer(nowMs);
     const ordered = [...game.cars].sort((a, b) => (a === game.player ? 1 : 0) - (b === game.player ? 1 : 0));
     for (const car of ordered) {
@@ -860,56 +1067,66 @@ export function createRenderer(canvas, track, rng) {
     panel(VIEW.width / 2 - 210, 8, 420, 60);
     text(ctx, 'THE GRID', VIEW.width / 2, 36, '800 26px ' + FONT, '#ffffff', 'center');
     text(ctx, 'HARBOUR LOOP  •  8 CARS  •  3 LAPS', VIEW.width / 2, 60, '600 13px ' + FONT, PALETTE.gold, 'center');
+    // Grid intro cards: every driver in racing suit with their trait, along the bottom.
+    panel(20, 396, 920, 60);
+    game.cars.forEach((car, i) => {
+      const d = DRIVERS[car.liveryIndex];
+      const cx = 20 + i * 115;
+      drawDriverPortrait(ctx, d, LIVERIES[car.liveryIndex], cx + 4, 406, 0.18, nowMs);
+      text(ctx, `#${d.number} ${d.short}`, cx + 30, 418, '800 11px ' + FONT, car === game.player ? PALETTE.cyan : '#ffffff');
+      text(ctx, traitOf(car.liveryIndex).name.toUpperCase(), cx + 30, 433, '700 8px ' + FONT, PALETTE.gold);
+      text(ctx, skillOf(car.liveryIndex).name.toUpperCase(), cx + 30, 447, '600 8px ' + FONT, PALETTE.muted);
+    });
     text(ctx, 'HARBOUR LIGHTS PRESENT THE GRID', VIEW.width / 2, 492, '600 13px ' + FONT, PALETTE.muted, 'center');
     text(ctx, 'PRESS ENTER — LIGHTS OUT', VIEW.width / 2, 520, '800 20px ' + FONT, PALETTE.cyan, 'center');
   }
 
-  /** The paddock codex: tabs for teams & drivers, the race queens, and the circuit. */
+  /** The paddock codex: tabs for teams & drivers, the race queens, the team
+   * presentation, the traits/skills/items compendium, and the circuit. */
   function drawCodex(game, tab, nowMs) {
     drawOverviewBackdrop(game, 0.62);
     panel(20, 14, 920, 60);
     text(ctx, 'PADDOCK — CODEX', 40, 52, '800 26px ' + FONT, '#ffffff');
     text(ctx, `${LEAGUE.name.toUpperCase()}  •  ${LEAGUE.season.toUpperCase()}  •  SHOWCASE NIGHT ROUND`, 920, 52, '600 13px ' + FONT, PALETTE.gold, 'right');
     CODEX_TABS.forEach((label, i) => {
-      const tx = 20 + i * 212;
+      const tx = 20 + i * 184;
       ctx.fillStyle = i === tab ? 'rgba(242, 201, 76, 0.18)' : PALETTE.panel;
-      roundRect(ctx, tx, 88, 200, 36, 8);
+      roundRect(ctx, tx, 88, 176, 36, 8);
       ctx.fill();
       if (i === tab) {
         ctx.strokeStyle = PALETTE.gold;
         ctx.lineWidth = 2;
         ctx.stroke();
       }
-      text(ctx, `${i + 1} · ${label}`, tx + 100, 112, '700 14px ' + FONT, i === tab ? PALETTE.gold : '#e8e6da', 'center');
+      text(ctx, `${i + 1} · ${label}`, tx + 88, 112, '700 13px ' + FONT, i === tab ? PALETTE.gold : '#e8e6da', 'center');
     });
-    panel(20, 136, 920, 360);
+    panel(20, 136, 920, 380);
     if (tab === 0) {
-      // Four team cards, 2x2.
+      // Four team cards, 2x2, each driver with a bust portrait, trait and bio.
       TEAMS.forEach((team, ti) => {
         const cx = 36 + (ti % 2) * 456;
-        const cy = 150 + Math.floor(ti / 2) * 180;
+        const cy = 150 + Math.floor(ti / 2) * 182;
         ctx.fillStyle = '#101827';
-        roundRect(ctx, cx, cy, 440, 168, 10);
+        roundRect(ctx, cx, cy, 440, 180, 10);
         ctx.fill();
         ctx.fillStyle = team.color;
-        ctx.fillRect(cx, cy, 6, 168);
+        ctx.fillRect(cx, cy, 6, 180);
         text(ctx, team.name.toUpperCase(), cx + 20, cy + 26, '800 18px ' + FONT, '#ffffff');
         ctx.font = '600 12px ' + FONT;
         wrapText(ctx, team.identity, 400).forEach((line, li) => {
-          text(ctx, line, cx + 20, cy + 48 + li * 15, '600 12px ' + FONT, PALETTE.muted);
+          text(ctx, line, cx + 20, cy + 42 + li * 15, '600 12px ' + FONT, PALETTE.muted);
         });
         team.drivers.forEach((di, k) => {
           const d = DRIVERS[di];
-          const dy = cy + 78 + k * 44;
-          ctx.fillStyle = LIVERIES[di].color;
-          ctx.beginPath();
-          ctx.arc(cx + 28, dy - 4, 7, 0, Math.PI * 2);
-          ctx.fill();
-          text(ctx, `#${d.number}  ${d.name.toUpperCase()}`, cx + 42, dy, '700 13px ' + FONT, '#e8e6da');
-          text(ctx, `— ${d.epithet}`, cx + 42 + ctx.measureText(`#${d.number}  ${d.name.toUpperCase()}`).width + 8, dy, '600 12px ' + FONT, PALETTE.gold);
+          const dy = cy + 86 + k * 52;
+          drawDriverPortrait(ctx, d, LIVERIES[di], cx + 8, dy - 24, 0.17, nowMs);
+          text(ctx, `#${d.number}  ${d.name.toUpperCase()}`, cx + 36, dy, '700 12px ' + FONT, '#e8e6da');
+          text(ctx, `— ${d.epithet}`, cx + 36 + ctx.measureText(`#${d.number}  ${d.name.toUpperCase()}`).width + 6, dy, '600 11px ' + FONT, PALETTE.gold);
+          const trait = traitOf(di);
+          text(ctx, `TRAIT · ${trait.name.toUpperCase()}`, cx + 36, dy + 14, '700 11px ' + FONT, PALETTE.cyan);
           ctx.font = '600 11px ' + FONT;
-          wrapText(ctx, d.bio, 400).forEach((line, li) => {
-            text(ctx, line, cx + 20, dy + 17 + li * 13, '600 11px ' + FONT, PALETTE.muted);
+          wrapText(ctx, d.bio, 386).slice(0, 2).forEach((line, li) => {
+            text(ctx, line, cx + 36, dy + 27 + li * 11, '600 11px ' + FONT, PALETTE.muted);
           });
         });
       });
@@ -933,6 +1150,86 @@ export function createRenderer(canvas, track, rng) {
         blines.forEach((line, li) => {
           text(ctx, line, cx + 107, cy + 238 + plines.length * 14 + 8 + li * 14, '600 11px ' + FONT, PALETTE.muted, 'center');
         });
+      });
+      text(ctx, 'SEE THE QUEENS IN THEIR TEAM RACING SUITS — TEAM PRESENTATION TAB →', VIEW.width / 2, 500, '700 11px ' + FONT, PALETTE.gold, 'center');
+    } else if (tab === 2) {
+      // Team presentation: each queen in her racing suit presenting her team.
+      QUEENS.forEach((queen, qi) => {
+        const team = TEAMS.find((t) => t.id === queen.team);
+        const cx = 36 + qi * 226;
+        drawQueenRacingPortrait(ctx, queen, cx + 64, 148, 0.72, nowMs);
+        text(ctx, team.name.toUpperCase(), cx + 107, 292, '800 15px ' + FONT, team.color, 'center');
+        ctx.font = '600 11px ' + FONT;
+        const ilines = wrapText(ctx, team.identity, 195);
+        ilines.forEach((line, li) => {
+          text(ctx, line, cx + 107, 310 + li * 14, '600 11px ' + FONT, '#e8e6da', 'center');
+        });
+        team.drivers.forEach((di, k) => {
+          const d = DRIVERS[di];
+          const trait = traitOf(di);
+          text(ctx, `#${d.number} ${d.short} — ${trait.name.toUpperCase()}`, cx + 107, 310 + ilines.length * 14 + 10 + k * 16, '700 11px ' + FONT, '#ffffff', 'center');
+        });
+      });
+      // Bottom band: the new drivers and the race director.
+      ctx.fillStyle = '#101827';
+      roundRect(ctx, 28, 384, 904, 104, 10);
+      ctx.fill();
+      const band = [
+        { portrait: 'sera', x: 44, tx: 112, title: 'NEW — SERA KATSURAGI #44', sub: 'LATE BRAKER · DIVE BOMB [F]', bio: 'Brakes later than anyone dares — half of the league\u2019s headline duel.' },
+        { portrait: 'odette', x: 340, tx: 408, title: 'NEW — ODETTE MARCHAND #55', sub: 'MIRROR LINE · IRON CURTAIN [F]', bio: 'A defensive wall on wheels — the duel\u2019s other half.' },
+        { portrait: 'director', x: 636, tx: 704, title: 'RACE DIRECTOR — YUKO AMAMIYA', sub: 'RACE CONTROL · ANNOUNCES THE VARIABLE', bio: 'Former champion, now the voice of race control.' },
+      ];
+      band.forEach((b) => {
+        if (b.portrait === 'sera') drawDriverPortrait(ctx, DRIVERS[4], LIVERIES[4], b.x, 394, 0.5, nowMs);
+        else if (b.portrait === 'odette') drawDriverPortrait(ctx, DRIVERS[6], LIVERIES[6], b.x, 394, 0.5, nowMs);
+        else drawDirectorPortrait(ctx, DIRECTOR, b.x, 394, 0.5, nowMs);
+        text(ctx, b.title, b.tx, 408, '800 12px ' + FONT, '#ffffff');
+        text(ctx, b.sub, b.tx, 424, '700 10px ' + FONT, PALETTE.gold);
+        ctx.font = '600 11px ' + FONT;
+        wrapText(ctx, b.bio, 208).slice(0, 3).forEach((line, li) => {
+          text(ctx, line, b.tx, 442 + li * 13, '600 11px ' + FONT, PALETTE.muted);
+        });
+      });
+    } else if (tab === 3) {
+      // Traits, skills, items and race variables: the racing compendium.
+      text(ctx, 'DRIVER TRAITS & SKILLS  —  F FIRES YOUR SKILL', 40, 168, '800 15px ' + FONT, '#ffffff');
+      DRIVERS.forEach((d, i) => {
+        const y = 196 + i * 36;
+        const trait = traitOf(i);
+        const skill = skillOf(i);
+        ctx.fillStyle = LIVERIES[i].color;
+        ctx.beginPath();
+        ctx.arc(52, y - 4, 9, 0, Math.PI * 2);
+        ctx.fill();
+        text(ctx, trait.icon, 52, y - 3, '800 10px ' + FONT, '#101827', 'center', 'middle');
+        text(ctx, `${d.short} · ${trait.name.toUpperCase()}`, 70, y, '700 12px ' + FONT, '#ffffff');
+        ctx.font = '600 11px ' + FONT;
+        text(ctx, truncate(ctx, `SKILL — ${skill.name.toUpperCase()} [F] · ${skill.short}`, 420), 70, y + 14, '600 11px ' + FONT, PALETTE.gold);
+      });
+      text(ctx, 'ITEM BOXES  —  DRIVE THROUGH, PRESS E', 500, 168, '800 15px ' + FONT, '#ffffff');
+      Object.values(ITEMS).forEach((item, i) => {
+        const y = 196 + i * 26;
+        ctx.fillStyle = item.color;
+        roundRect(ctx, 500, y - 12, 18, 18, 4);
+        ctx.fill();
+        text(ctx, item.icon, 509, y - 2, '800 11px ' + FONT, '#101827', 'center', 'middle');
+        ctx.font = '600 11px ' + FONT;
+        text(ctx, truncate(ctx, `${item.name} — ${item.short}`, 396), 526, y + 1, '600 11px ' + FONT, '#e8e6da');
+      });
+      text(ctx, 'RACE VARIABLES  —  ONE PER RACE, CALLED BY THE DIRECTOR', 500, 340, '800 15px ' + FONT, '#ffffff');
+      Object.values(RACE_EVENTS).forEach((event, i) => {
+        const y = 368 + i * 26;
+        ctx.fillStyle = event.id === 'rain' ? PALETTE.cyan : event.id === 'wind' ? PALETTE.gold : '#a6ff00';
+        ctx.beginPath();
+        ctx.arc(509, y - 3, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.font = '600 11px ' + FONT;
+        text(ctx, truncate(ctx, `${event.name} — ${event.short}`, 396), 526, y + 1, '600 11px ' + FONT, '#e8e6da');
+      });
+      text(ctx, 'RESERVE DRIVERS', 500, 452, '800 15px ' + FONT, '#ffffff');
+      RESERVE_DRIVERS.forEach((d, i) => {
+        const y = 476 + i * 18;
+        text(ctx, `#${d.number} ${d.name.toUpperCase()} — ${d.epithet}`, 500, y, '700 11px ' + FONT, PALETTE.muted);
       });
     } else {
       // The circuit: history on the left, corners and stats on the right.
@@ -978,8 +1275,10 @@ export function createRenderer(canvas, track, rng) {
     panel(180, 36, 600, 468);
     text(ctx, 'RACE COMPLETE', 480, 86, '800 34px ' + FONT, '#ffffff', 'center');
     text(ctx, playerPos === 1 ? 'YOU WIN THE HARBOUR LOOP!' : `YOU FINISHED ${ordinal(playerPos).toUpperCase()} OF ${game.cars.length}`, 480, 118, '700 16px ' + FONT, playerPos === 1 ? PALETTE.gold : PALETTE.cyan, 'center');
-    drawMiniFlag(ctx, 352, 126, 5);
-    drawMiniFlag(ctx, 578, 126, 5);
+    // Chequered flags flank the title, clear of the queens below (their portraits
+    // start at y 148) and of the recap line above.
+    drawMiniFlag(ctx, 300, 66, 5);
+    drawMiniFlag(ctx, 630, 66, 5);
     // Podium tiers: 2nd, 1st, 3rd.
     const tiers = [
       { x: 370, top: 232, color: '#c8ccd6', label: '2', rank: 1 },
@@ -992,7 +1291,10 @@ export function createRenderer(canvas, track, rng) {
       ctx.fillStyle = color;
       ctx.fillRect(x, top, 110, 8);
     });
-    // The top-3 cars parked on their tiers, winner crowned with a laurel.
+    // The top-3 cars parked on their tiers. The laurel is drawn first so it sits
+    // behind the winner's car, framing it instead of covering it.
+    const winner = results[0];
+    if (winner) drawLaurel(ctx, 535, 197, 25);
     tiers.forEach(({ x, top, rank }) => {
       const row = results[rank];
       if (!row) return;
@@ -1000,32 +1302,38 @@ export function createRenderer(canvas, track, rng) {
       text(ctx, ordinal(rank + 1), x + 55, top + 26, '800 15px ' + FONT, '#ffffff', 'center');
       text(ctx, DRIVERS[row.car.liveryIndex].short, x + 55, top + 44, '700 11px ' + FONT, '#e8e6da', 'center');
     });
-    const winner = results[0];
-    // The laurel is seated on the winner's car (centred on it, wide enough to wrap
-    // it), not floating above it.
-    if (winner) drawLaurel(ctx, 535, 197, 25);
     // The Harbour Lights present the podium: captain with the flag, trophy bearer.
     drawQueenPortrait(ctx, QUEENS[0], 196, 148, 0.8, 0);
     drawQueenPortrait(ctx, QUEENS[1], 684, 148, 0.8, 0);
-    let y = 312;
+    // The night's race variable, as the director called it — a kicker above the
+    // title, the only band on this screen that touches nothing (the queens'
+    // portraits start at y 148, the title glyphs at y 62).
+    const event = game.event;
+    text(ctx, `${event.name} — ANNOUNCED BY RACE DIRECTOR YUKO AMAMIYA`, 480, 54, '700 12px ' + FONT, PALETTE.gold, 'center');
+    let y = 300;
     for (const row of results) {
       const isPlayer = row.car === game.player;
       if (isPlayer) {
         ctx.fillStyle = 'rgba(25, 211, 255, 0.14)';
-        roundRect(ctx, 200, y - 15, 560, 24, 6);
+        roundRect(ctx, 200, y - 14, 560, 30, 6);
         ctx.fill();
       }
+      const driver = DRIVERS[row.car.liveryIndex];
+      const trait = traitOf(row.car.liveryIndex);
+      const skill = skillOf(row.car.liveryIndex);
       ctx.fillStyle = LIVERIES[row.car.liveryIndex].color;
       ctx.beginPath();
       ctx.arc(228, y - 5, 7, 0, Math.PI * 2);
       ctx.fill();
-      text(ctx, ordinal(row.car.position), 252, y, '800 14px ' + FONT, '#ffffff');
-      text(ctx, LIVERIES[row.car.liveryIndex].name + (isPlayer ? '  (YOU)' : ''), 306, y, '700 14px ' + FONT, isPlayer ? PALETTE.cyan : '#e8e6da');
-      text(ctx, `BEST ${formatTime(row.car.bestLapMs)}`, 560, y, '600 13px ' + FONT, PALETTE.muted);
-      text(ctx, (row.projected ? '~ ' : '') + formatTime(row.timeMs), 740, y, '700 14px ' + FONT, '#ffffff', 'right');
-      y += 21;
+      text(ctx, ordinal(row.car.position), 252, y, '800 13px ' + FONT, '#ffffff');
+      text(ctx, LIVERIES[row.car.liveryIndex].name + (isPlayer ? '  (YOU)' : ''), 306, y, '700 13px ' + FONT, isPlayer ? PALETTE.cyan : '#e8e6da');
+      text(ctx, `· ${trait.name.toUpperCase()}`, 306 + ctx.measureText(LIVERIES[row.car.liveryIndex].name + (isPlayer ? '  (YOU)' : '')).width + 8, y, '600 11px ' + FONT, PALETTE.gold);
+      text(ctx, (row.projected ? '~ ' : '') + formatTime(row.timeMs), 740, y, '700 13px ' + FONT, '#ffffff', 'right');
+      text(ctx, `SKILL · ${skill.name.toUpperCase()}`, 306, y + 12, '600 10px ' + FONT, PALETTE.cyan);
+      text(ctx, `BEST ${formatTime(row.car.bestLapMs)}`, 560, y + 12, '600 11px ' + FONT, PALETTE.muted);
+      y += 24;
     }
-    text(ctx, 'PRESS ENTER — BACK TO TITLE', 480, 492, '800 15px ' + FONT, PALETTE.cyan, 'center');
+    text(ctx, 'PRESS ENTER — BACK TO TITLE', 480, 500, '800 14px ' + FONT, PALETTE.cyan, 'center');
   }
 
   return {
@@ -1049,6 +1357,7 @@ export function createRenderer(canvas, track, rng) {
         // staged screenshots only; live play uses the camera's speed-based zoom.
         const cam = game.camera;
         drawRaceScene(game, view.zoom || cam.zoom || 0.85, cam.x, cam.y, nowMs);
+        drawWeatherOverlay(game, nowMs);
         drawDuskOverlay();
         drawHud(game);
         if (screen === SCREEN_COUNTDOWN && view.countdownText) {
@@ -1064,8 +1373,15 @@ export function createRenderer(canvas, track, rng) {
         if (view.bannerText && nowMs < view.bannerUntilMs) {
           ctx.save();
           ctx.globalAlpha = 0.9;
-          drawMiniFlag(ctx, VIEW.width / 2 - 100, 88, 10, 20, 2);
-          text(ctx, view.bannerText, VIEW.width / 2, 140, '800 30px ' + FONT, PALETTE.gold, 'center');
+          if (view.bannerDirector) {
+            // The race director announces the variable with her portrait chip.
+            drawDirectorPortrait(ctx, DIRECTOR, VIEW.width / 2 - 245, 84, 0.26, nowMs);
+            text(ctx, view.bannerText, VIEW.width / 2 + 10, 140, '800 28px ' + FONT, PALETTE.gold, 'center');
+            text(ctx, 'RACE CONTROL · DIR. YUKO AMAMIYA', VIEW.width / 2 + 10, 164, '700 12px ' + FONT, PALETTE.muted, 'center');
+          } else {
+            drawMiniFlag(ctx, VIEW.width / 2 - 100, 88, 10, 20, 2);
+            text(ctx, view.bannerText, VIEW.width / 2, 140, '800 30px ' + FONT, PALETTE.gold, 'center');
+          }
           ctx.restore();
         }
         if (screen === SCREEN_RACE && game.player.wrongWayTime > 0.7) {

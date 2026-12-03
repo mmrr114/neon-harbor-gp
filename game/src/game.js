@@ -8,6 +8,7 @@ import { buildTrack, pointAt } from './track.js';
 import { createCar, stepCar } from './physics.js';
 import { createDriver, driveAI } from './ai.js';
 import { createRace, startRace, updateRace, computePositions } from './race.js';
+import { chooseEvent, computeMods, createSystems, updateSystems } from './systems.js';
 import { createParticles, spawnBoostFlame, spawnDriftSmoke, spawnKerbSparks, spawnOffTrackDust } from './particles.js';
 
 export function createGame(seed) {
@@ -32,9 +33,13 @@ export function createGame(seed) {
     drivers,
     race,
     particles,
+    // One race variable per race, chosen deterministically from the seed.
+    event: chooseEvent(rng),
+    systems: null,
     bestLapMs: readBestLap(),
     camera: { x: 1300, y: 900, zoom: 0.85 },
   };
+  game.systems = createSystems(game);
   return game;
 }
 
@@ -61,15 +66,20 @@ export function autopilotInput(game, carIndex) {
 
 /**
  * One fixed step of a live race: the player by `playerInput`, every rival by its driver,
- * then the race rules, positions and particles.
+ * then the race rules, positions and particles. Traits, skills, items and race
+ * variables all fold in through the systems layer (systems.js).
  */
 export function stepGame(game, playerInput, dt) {
   const { track, cars, race, particles } = game;
   for (let i = 0; i < cars.length; i += 1) {
     const car = cars[i];
     if (car.finished) continue;
-    const input = i === 0 ? playerInput : driveAI(game.drivers[i], track, game.player.totalDist);
-    const fx = stepCar(car, input, dt, track);
+    let input = i === 0 ? playerInput : driveAI(game.drivers[i], track, game.player.totalDist);
+    // A held boost canister forces the boost; a decoy flare lifts the car off.
+    if (car.itemBoostTimer > 0) input = { ...input, boost: true };
+    if (car.flareTimer > 0) input = { throttle: false, brake: true, steer: 0, handbrake: false, boost: false };
+    const mods = computeMods(game, car);
+    const fx = stepCar(car, input, dt, track, mods);
     if (fx.drifting && car.speedKmh > 60) spawnDriftSmoke(particles, car);
     if (fx.boosting) spawnBoostFlame(particles, car);
     if (fx.offTrack && car.speedKmh > 60) spawnOffTrackDust(particles, car);
@@ -79,6 +89,7 @@ export function stepGame(game, playerInput, dt) {
       spawnKerbSparks(particles, car, fx.lateral > 0 ? 1 : -1);
     }
   }
+  updateSystems(game, dt);
   updateRace(race, dt);
   computePositions(race);
   particles.update(dt);
@@ -87,6 +98,17 @@ export function stepGame(game, playerInput, dt) {
 /** Reset for a new race from the title/overview screens. */
 export function resetGame(game) {
   startRace(game.race);
+  game.systems = createSystems(game);
+  for (const car of game.cars) {
+    car.skillCd = 0;
+    car.skillActive = 0;
+    car.item = null;
+    car.shield = false;
+    car.spinTimer = 0;
+    car.itemBoostTimer = 0;
+    car.magnetTimer = 0;
+    car.flareTimer = 0;
+  }
   game.camera.x = game.player.x;
   game.camera.y = game.player.y;
 }

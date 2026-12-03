@@ -14,12 +14,24 @@ distinct liveries. Drift through corners to fill your BOOST meter, spend it
 with Shift, watch the LAP counter, SPEED readout, race clock and lap times —
 and mind the wrong-way indicator.
 
+Every driver races with their own identity: a passive **trait** (Ren's Harbour
+Instinct, Sera's Late Braker, Odette's Mirror Line, Mara's Rain Dancer and four
+more) and an active **special skill** on **F** with a cooldown — Second Wind,
+Dive Bomb, Iron Curtain and the rest, announced as they fire. Glowing **item
+boxes** on the racing line hand out one held item at a time (**E** to use):
+Boost Canister, Oil Slick, Aegis Shield, Magnet Tow, Decoy Flare. And every race
+rolls one **race variable**, called by race director Yuko Amamiya at lights-out:
+Harbour Rain from lap 2, Quay Wind gusts on the sweep, or a Clear Night.
+
 The race is the showcase night round of the **Neon Coast League** (Season 3):
 four teams — Aurora Works, Scarlet Union, Volt Forge and Nightforge — with
 eight named drivers, friendly rivalries and full bios in the paddock codex
-(press **C** on the title screen). The **Harbour Lights**, the event's official
+(press **C** on the title screen). Season 3 brings the grid's headline duel:
+**Sera Katsuragi** and **Odette Marchand** join the grid, while Nyx Okafor and
+Dante Kuro step back to reserves. The **Harbour Lights**, the event's official
 ceremony team of four race queens led by captain Aria Marlowe, present the
-grid, the flag and the podium — and their profiles are in the codex too.
+grid, the flag and the podium — in ceremony wear and in their team racing
+suits on the new team presentation screen — and their profiles are in the codex too.
 
 ## Play
 
@@ -38,13 +50,17 @@ all art drawn on canvas, all sound synthesised with WebAudio.
 - **Arrows / WASD** — accelerate, brake/reverse, steer
 - **Space** — handbrake (drift, fills BOOST)
 - **Shift** — spend BOOST
+- **F** — fire your driver's special skill (cooldown applies)
+- **E** — use the held item
 - **P** — pause
 - **Enter** — confirm / start
 
 Screens: title, pre-race track overview (the whole circuit with its name and
-best lap), pre-race grid with the Harbour Lights, countdown, race, pause,
-podium results with full standings and lap times, and the paddock codex
-(teams & drivers, race queens, the circuit) on **C** from the title.
+best lap), pre-race grid with the Harbour Lights and driver intro cards,
+countdown, race, pause, podium results with full standings, per-driver traits
+and skills and the race-variable recap, and the paddock codex (teams & drivers,
+race queens, team presentation with the queens in racing suits, traits/skills/
+items compendium, the circuit) on **C** from the title.
 Staged screenshots: `?shot=start|play|end|title`.
 
 ## Entry

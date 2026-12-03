@@ -4,6 +4,7 @@
 // whole race without feeling rigged. The same brain steers the player in staged shots.
 
 import { CAR } from './config.js';
+import { DRIVERS } from './world.js';
 import { curvatureMax, nearestProgress, pointAt } from './track.js';
 
 function clamp(v, lo, hi) {
@@ -48,6 +49,10 @@ export function driveAI(driver, track, playerTotalDist) {
   const curv = curvatureMax(track, near.along + 120, near.along + 520);
   let targetSpeed = Math.sqrt(520 / Math.max(curv, 0.0009));
   targetSpeed = Math.min(targetSpeed, CAR.maxSpeed * driver.skill * driver.aggression);
+  // Traits shape the AI's cornering: the Late Braker carries more speed in and
+  // brakes later than the rest of the field.
+  const trait = DRIVERS[car.liveryIndex].trait;
+  if (trait === 'late-braker') targetSpeed *= 1.06;
 
   // Subtle rubber-banding: a little quicker when behind the player, a little slower ahead.
   const gap = playerTotalDist - car.totalDist;
@@ -55,7 +60,7 @@ export function driveAI(driver, track, playerTotalDist) {
   else if (gap < -500) targetSpeed *= 0.93;
 
   const throttle = speed < targetSpeed;
-  const brake = speed > targetSpeed + 40;
+  const brake = speed > targetSpeed + (trait === 'late-braker' ? 25 : 40);
   const handbrake = Math.abs(diff) > 0.55 && speed > 320;
   const boost = car.boost > 0.65 && curv < 0.0012 && speed > 300;
   return { throttle, brake, steer, handbrake, boost };
