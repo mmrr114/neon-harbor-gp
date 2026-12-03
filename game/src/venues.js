@@ -111,7 +111,7 @@ const HARBOUR = {
     { frac: 0.18, side: 1, kind: 'billboard', label: 'ARIA', color: '#19d3ff' },
     { frac: 0.52, side: -1, kind: 'billboard', label: 'VIVIENNE', color: '#ff2e88' },
     { frac: 0.68, side: 1, kind: 'billboard', label: 'NOA', color: '#f2c94c' },
-    { frac: 0.95, side: -1, kind: 'billboard', label: 'CLEO', color: '#8b5cff' },
+    { frac: 0.40, side: -1, kind: 'billboard', label: 'CLEO', color: '#8b5cff' },
     { frac: 0.33, side: 1, kind: 'marker', label: '1 KM' },
     { frac: 0.66, side: 1, kind: 'marker', label: '2 KM' },
     { frac: 0.05, side: -1, kind: 'barrier', color: '#19d3ff' },
@@ -144,7 +144,7 @@ const SUNSET = {
     signs: [
       { x: 130, y: 150, label: 'SUNSET QUAY', color: '#ff9ecf' },
       { x: 430, y: 154, label: 'GOLDEN HOUR', color: '#f2c94c' },
-      { x: 720, y: 150, label: 'PALM SWEEP', color: '#19d3ff' },
+      { x: 580, y: 150, label: 'PALM SWEEP', color: '#19d3ff' },
       { x: 890, y: 154, label: 'SEA BREEZE', color: '#ffffff' },
     ],
   },

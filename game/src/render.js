@@ -729,11 +729,14 @@ function paintVenueBackdrop(t, b, rng, track, venue, P) {
     // Pit-lane buildings in the east infield, beside the top straight's run-off.
     // (They used to stand north of the start straight, where their GARAGE labels sat
     // behind the Harbour Lights on the grid screen; the south side is taken by the
-    // grandstand and would crowd the title screen's BEST LAP line.)
+    // grandstand and would crowd the title screen's BEST LAP line.) They sit high
+    // enough that a top-down race camera at the east hairpin — the staged play
+    // frame — clears them entirely, so no GARAGE label is ever half-cut by the
+    // frame's top edge.
     const teamColors = ['#19d3ff', '#ff2e88', '#a6ff00', '#8b5cff', '#ff7a00', '#ffd500'];
     for (let bi = 0; bi < 6; bi += 1) {
       const bx = 1212 + bi * 138;
-      const by = 800;
+      const by = 760;
       t.fillStyle = '#1b2130';
       roundRect(t, bx, by, 122, 46, 6);
       t.fill();
@@ -752,9 +755,9 @@ function paintVenueBackdrop(t, b, rng, track, venue, P) {
       t.textBaseline = 'middle';
       t.fillText(bi === 0 ? 'PIT LANE' : `GARAGE ${bi}`, bx + 61, by + 36);
     }
-    // Infield buildings with lit windows.
+    // Infield buildings with lit windows — kept clear of the pit-lane row above.
     const buildings = [
-      [1050, 700, 180, 110], [1450, 800, 150, 90], [1150, 1050, 220, 120],
+      [1020, 690, 180, 110], [1450, 850, 150, 90], [1150, 1050, 220, 120],
       [1750, 1000, 140, 100], [700, 800, 130, 90],
     ];
     for (const [bx, by, bw, bh] of buildings) {
@@ -1079,7 +1082,9 @@ export function createRenderer(canvas, game, rng) {
     t.restore();
   }
   const decals = [
-    { dist: 0.08, label: 'NEON HARBOR', color: 'rgba(25, 211, 255, 0.28)' },
+    // NEON HARBOR sits just past the line, inside the countdown frame: at 0.08 it
+    // landed half off the frame's right edge, reading as a clipped "NEON HARB…".
+    { dist: 0.05, label: 'NEON HARBOR', color: 'rgba(25, 211, 255, 0.28)' },
     { dist: 0.34, label: 'VOLT FORGE', color: 'rgba(166, 255, 0, 0.24)' },
     { dist: 0.58, label: 'AURORA WORKS', color: 'rgba(242, 201, 76, 0.26)' },
     { dist: 0.82, label: 'SCARLET UNION', color: 'rgba(255, 46, 136, 0.26)' },
@@ -1830,9 +1835,23 @@ export function createRenderer(canvas, game, rng) {
     drawGantryLights(game, lights);
     drawLiveScenery(game, nowMs);
     // Item boxes: glowing crates on the racing line (inactive ones are respawning).
+    // HUD panels are opaque and sit over the world: a box whose centre falls under
+    // one — or within half a box of its edge — would show as a clipped half-"?" at
+    // the panel's edge, so it is not drawn while it is there. The pickup still
+    // works; only the chip hides. (Staged action stays clear of the panels.)
+    const HUD_RECTS = [
+      [14, 12, 172, 86], [14, 108, 122, 146], [384, 8, 192, 140],
+      [774, 12, 172, 86], [774, 100, 172, 70], [14, 268, 300, 66],
+      [746, 386, 200, 140], [10, 506, 260, 28],
+    ];
+    const underHud = (wx, wy) => {
+      const sx = (wx - camX) * zoom + VIEW.width / 2;
+      const sy = (wy - camY) * zoom + VIEW.height / 2;
+      return HUD_RECTS.some(([rx, ry, rw, rh]) => sx > rx - 14 && sx < rx + rw + 14 && sy > ry - 14 && sy < ry + rh + 14);
+    };
     if (game.systems) {
       for (const box of game.systems.boxes) {
-        if (!box.active) continue;
+        if (!box.active || underHud(box.x, box.y)) continue;
         const pulse = 0.65 + 0.35 * Math.sin(nowMs / 240 + box.dist);
         ctx.save();
         ctx.translate(box.x, box.y);
@@ -2147,7 +2166,10 @@ export function createRenderer(canvas, game, rng) {
    * `nowMs` drives the crowd wave; `lights` is the gantry's start-light state. */
   function drawChaseObject(o, nowMs = 0, lights = null) {
     const { proj } = o;
-    const s = Math.max(0.08, proj.scale);
+    // Capped as well as floored: a roadside object passed at arm's length would
+    // otherwise blow up to thousands of px wide for a frame (a grandstand filling
+    // the screen, a billboard flashing past) as its projection scale explodes.
+    const s = Math.min(2.2, Math.max(0.08, proj.scale));
     if (o.kind === 'gantry') {
       const halfW = (TRACK_WIDTH / 2) * s;
       ctx.fillStyle = '#141821';
@@ -2192,6 +2214,16 @@ export function createRenderer(canvas, game, rng) {
       if (s < 0.16) return;
       const bw = 130 * s;
       const bh = 24 * s;
+      // Support posts down to the ground: a board with no legs reads as a
+      // floating UI chip instead of a roadside sign.
+      ctx.strokeStyle = '#3a3f4a';
+      ctx.lineWidth = Math.max(1, 2.5 * s);
+      ctx.beginPath();
+      ctx.moveTo(proj.sx - bw * 0.32, proj.sy - 28 * s);
+      ctx.lineTo(proj.sx - bw * 0.32, proj.sy);
+      ctx.moveTo(proj.sx + bw * 0.32, proj.sy - 28 * s);
+      ctx.lineTo(proj.sx + bw * 0.32, proj.sy);
+      ctx.stroke();
       ctx.save();
       ctx.shadowColor = o.color;
       ctx.shadowBlur = 12 * s;
@@ -2741,9 +2773,11 @@ export function createRenderer(canvas, game, rng) {
     }
     objs.sort((a, b) => b.gap - a.gap);
     for (const o of objs) drawChaseObject(o, nowMs, lights);
-    // Item boxes and oil slicks ahead.
+    // Item boxes and oil slicks ahead. Their scale is capped: driving through a
+    // box with a full item slot (or over a slick) would otherwise flash a giant
+    // "?" or a screen-wide slick as the projection scale explodes at arm's length.
     for (const { proj } of chaseBoxesAhead(game, CHASE_DRAW_DIST, focal)) {
-      const s = Math.max(0.1, proj.scale);
+      const s = Math.min(1.8, Math.max(0.1, proj.scale));
       ctx.save();
       ctx.translate(proj.sx, proj.sy - 10 * s);
       ctx.shadowColor = '#19d3ff';
@@ -2762,7 +2796,7 @@ export function createRenderer(canvas, game, rng) {
       ctx.restore();
     }
     for (const { proj } of chaseSlicksAhead(game, CHASE_DRAW_DIST, focal)) {
-      const s = Math.max(0.1, proj.scale);
+      const s = Math.min(1.8, Math.max(0.1, proj.scale));
       ctx.fillStyle = 'rgba(12, 10, 16, 0.92)';
       ctx.beginPath();
       ctx.ellipse(proj.sx, proj.sy, 30 * s, 14 * s, 0, 0, Math.PI * 2);
@@ -3330,6 +3364,14 @@ export function createRenderer(canvas, game, rng) {
 
   function drawTitle(game, nowMs) {
     drawOverviewBackdrop(game, 0.55);
+    // A bottom scrim behind the footer lines: the track's billboards and kerbs
+    // ghost through the dim behind "PRESS ENTER" and the control lines — the
+    // gradient grounds the footer without dulling the hero car or Aria above it.
+    const footerScrim = ctx.createLinearGradient(0, 430, 0, VIEW.height);
+    footerScrim.addColorStop(0, 'rgba(5, 10, 20, 0)');
+    footerScrim.addColorStop(1, 'rgba(5, 10, 20, 0.72)');
+    ctx.fillStyle = footerScrim;
+    ctx.fillRect(0, 430, VIEW.width, VIEW.height - 430);
     ctx.save();
     ctx.shadowColor = PALETTE.cyan;
     ctx.shadowBlur = 26;
@@ -3379,6 +3421,13 @@ export function createRenderer(canvas, game, rng) {
    * lap record and one-line character — the screen that reads like a game cover. */
   function drawTrackSelect(game, selectedIndex, nowMs) {
     drawOverviewBackdrop(game, 0.66);
+    // A scrim behind the header: the overview's neon billboards ghost through the
+    // dim behind the title and muddy it — the band keeps the header clean.
+    const headerScrim = ctx.createLinearGradient(0, 0, 0, 112);
+    headerScrim.addColorStop(0, 'rgba(5, 10, 20, 0.62)');
+    headerScrim.addColorStop(1, 'rgba(5, 10, 20, 0)');
+    ctx.fillStyle = headerScrim;
+    ctx.fillRect(0, 0, VIEW.width, 112);
     text(ctx, 'CHOOSE YOUR VENUE', VIEW.width / 2, 64, '800 36px ' + FONT, '#ffffff', 'center');
     text(ctx, `${LEAGUE.name.toUpperCase()}  •  ${LEAGUE.season.toUpperCase()}  •  THREE CIRCUITS, ONE COAST`, VIEW.width / 2, 92, '600 13px ' + FONT, PALETTE.gold, 'center');
     VENUES.forEach((venue, i) => {
@@ -3432,16 +3481,34 @@ export function createRenderer(canvas, game, rng) {
         const oy = cy + 14 + (168 - dh) / 2;
         ctx.drawImage(st.miniCanvas, ox, oy, dw, dh);
         // Landmark labels beside their dots, in the dot's colour with a dark halo.
+        // Clamped inside the map: a label that would run past the map's right edge
+        // flips to the dot's left, and one too close to the top drops below its dot
+        // — no label may kiss a card edge (HAIRPIN and SIGN CANYON used to).
         ctx.font = '800 8px ' + FONT;
         for (const landmark of venue.landmarks) {
           const p = pointAt(st.track, st.track.totalLength * landmark.frac);
           const [mx, my] = st.toMini(p.x, p.y);
           const lx = ox + mx * scale;
           const ly = oy + my * scale;
+          const labelW = ctx.measureText(landmark.label).width;
+          const mapRight = ox + dw - 4;
+          const mapTop = oy + 4;
+          let labelX = lx + 6;
+          let align = 'left';
+          if (labelX + labelW > mapRight) {
+            labelX = lx - 6;
+            align = 'right';
+          }
+          if (labelX - (align === 'right' ? labelW : 0) < ox + 4) {
+            labelX = ox + 4;
+            align = 'left';
+          }
+          let labelY = ly - 4;
+          if (labelY - 7 < mapTop) labelY = ly + 11;
           ctx.save();
           ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
           ctx.shadowBlur = 3;
-          text(ctx, landmark.label, lx + 6, ly - 4, '800 8px ' + FONT, landmark.color);
+          text(ctx, landmark.label, labelX, labelY, '800 8px ' + FONT, landmark.color, align);
           ctx.restore();
         }
       }
@@ -3605,7 +3672,8 @@ export function createRenderer(canvas, game, rng) {
           text(ctx, `#${d.number}  ${d.name.toUpperCase()}`, cx + 36, dy, '700 12px ' + FONT, '#e8e6da');
           text(ctx, `— ${d.epithet}`, cx + 36 + ctx.measureText(`#${d.number}  ${d.name.toUpperCase()}`).width + 6, dy, '600 11px ' + FONT, PALETTE.gold);
           const trait = traitOf(di);
-          text(ctx, `TRAIT · ${trait.name.toUpperCase()}`, cx + 36, dy + 14, '700 11px ' + FONT, PALETTE.cyan);
+          const rival = DRIVERS[d.rival];
+          text(ctx, `TRAIT · ${trait.name.toUpperCase()}  ·  RIVAL ${rival.short} #${rival.number}`, cx + 36, dy + 14, '700 11px ' + FONT, PALETTE.cyan);
           ctx.font = '600 11px ' + FONT;
           wrapText(ctx, d.bio, 386).slice(0, 2).forEach((line, li) => {
             text(ctx, line, cx + 36, dy + 27 + li * 11, '600 11px ' + FONT, PALETTE.muted);
@@ -3796,8 +3864,14 @@ export function createRenderer(canvas, game, rng) {
       }
       text(ctx, `${venue.name.toUpperCase()}  •  ${venue.lengthKm} KM  •  ${TOTAL_LAPS} LAPS  •  8 CARS`, 40, ly + 8, '700 13px ' + FONT, PALETTE.gold);
       text(ctx, venue.tagline.toUpperCase(), 40, ly + 30, '600 12px ' + FONT, PALETTE.muted);
+      // This venue's race-variable names: the compendium lists the three events by
+      // their base names, so the circuit page records what they are called here —
+      // a Sea Shower at the Quay, Neon Rain in the District, Golden Hour at sunset.
+      // Two deliberate lines: one wrapped line orphaned "NIGHT" on its own.
+      text(ctx, `RACE VARIABLES HERE — RAIN: ${venue.events.rain.name}  ·  WIND: ${venue.events.wind.name}`, 40, ly + 52, '700 12px ' + FONT, PALETTE.gold);
+      text(ctx, `CLEAR: ${venue.events.clear.name}`, 40, ly + 68, '700 12px ' + FONT, PALETTE.gold);
       // The other venues on the calendar.
-      let oy = ly + 62;
+      let oy = ly + 96;
       text(ctx, 'ALSO ON THE CALENDAR', 40, oy, '800 13px ' + FONT, '#ffffff');
       oy += 20;
       for (const other of VENUES) {
@@ -3979,16 +4053,29 @@ export function createRenderer(canvas, game, rng) {
           ctx.restore();
         }
         if (view.bannerText && nowMs < view.bannerUntilMs) {
+          // A proper announcement panel, centred low over the road: the old
+          // floating text at y 84-164 sat in the same band as the skill/item
+          // toasts (y 112/132) and the ritual chips (y 156+), so at lights-out
+          // the director's call, a skill banner, an item toast and a clash chip
+          // piled into one unreadable stack. The panel sits at y 326-388 — clear
+          // of the chips above, of Riko's panel (its quote ends at y 323), of the
+          // minimap (x 746+) and of the chase car's roof (y 398+) — in both views.
           ctx.save();
-          ctx.globalAlpha = 0.9;
+          ctx.globalAlpha = 0.94;
+          ctx.fillStyle = 'rgba(8, 14, 26, 0.92)';
+          roundRect(ctx, 250, 326, 460, 62, 10);
+          ctx.fill();
+          ctx.strokeStyle = PALETTE.gold;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
           if (view.bannerDirector) {
             // The race director announces the variable with her portrait chip, focused face.
-            drawDirectorPortrait(ctx, DIRECTOR, VIEW.width / 2 - 245, 84, 0.26, nowMs, 'focused');
-            text(ctx, view.bannerText, VIEW.width / 2 + 10, 140, '800 28px ' + FONT, PALETTE.gold, 'center');
-            text(ctx, 'RACE CONTROL · DIR. YUKO AMAMIYA', VIEW.width / 2 + 10, 164, '700 12px ' + FONT, PALETTE.muted, 'center');
+            drawDirectorPortrait(ctx, DIRECTOR, 262, 334, 0.26, nowMs, 'focused');
+            text(ctx, view.bannerText, 500, 358, '800 22px ' + FONT, PALETTE.gold, 'center');
+            text(ctx, 'RACE CONTROL · DIR. YUKO AMAMIYA', 500, 378, '700 11px ' + FONT, PALETTE.muted, 'center');
           } else {
-            drawMiniFlag(ctx, VIEW.width / 2 - 100, 88, 10, 20, 2);
-            text(ctx, view.bannerText, VIEW.width / 2, 140, '800 30px ' + FONT, PALETTE.gold, 'center');
+            drawMiniFlag(ctx, 280, 348, 7, 12, 2);
+            text(ctx, view.bannerText, 510, 360, '800 24px ' + FONT, PALETTE.gold, 'center');
           }
           ctx.restore();
         }

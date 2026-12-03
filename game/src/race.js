@@ -38,6 +38,15 @@ export function startRace(race) {
     car.vx = 0;
     car.vy = 0;
     car.boost = 0.5;
+    // Per-step display state lives on the car and is only rewritten by stepCar, so
+    // a reset must zero it too — otherwise the countdown dashboard shows the last
+    // race's speed and gear while the cars sit still on the grid.
+    car.speedKmh = 0;
+    car.drifting = false;
+    car.boosting = false;
+    car.braking = false;
+    car.offTrack = false;
+    car.lateral = 0;
     car.nearestIndex = p.index;
     car.progress = -back;
     car.totalDist = -back;

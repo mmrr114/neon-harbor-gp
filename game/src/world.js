@@ -161,7 +161,7 @@ export const DRIVERS = [
   {
     name: 'Sera Katsuragi', short: 'SERA', number: '44', team: 'nightforge', age: 26,
     epithet: 'The Late-Braking Duelist',
-    bio: 'Half of the league\u2019s headline duel: brakes later than anyone dares and never lifts. Odette is the one driver she cannot shake — and Ren is next.',
+    bio: 'Half of the league\u2019s headline duel: brakes later than anyone dares and never lifts. Odette is the one driver she cannot pass — and Ren is next.',
     rival: 6, trait: 'late-braker', skill: 'dive-bomb',
     look: { hair: '#e8e8f0', hairDark: '#a8a8c0', hairStyle: 'long', eye: '#c22e2e' },
   },

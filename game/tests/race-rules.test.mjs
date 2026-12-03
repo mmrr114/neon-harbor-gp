@@ -177,6 +177,22 @@ test('race: lap timing follows the clock', () => {
   assert.ok(player.lapTimesMs[0] >= 1950 && player.lapTimesMs[0] <= 2150, `lap time ${player.lapTimesMs[0]}`);
 });
 
+test('race: a reset zeroes the per-step display state, not just the velocity', () => {
+  const game = createGame(3);
+  resetGame(game);
+  // Race flat out for a few seconds so the car is genuinely moving.
+  for (let i = 0; i < 180; i += 1) stepGame(game, FULL_THROTTLE, STEP);
+  assert.ok(game.player.speedKmh > 50, `expected speed after racing, got ${game.player.speedKmh}`);
+  // A new race from the grid: the countdown dashboard must read 0 km/h, gear N.
+  resetGame(game);
+  assert.equal(game.player.vx, 0);
+  assert.equal(game.player.vy, 0);
+  assert.equal(game.player.speedKmh, 0);
+  assert.equal(game.player.drifting, false);
+  assert.equal(game.player.boosting, false);
+  assert.equal(game.player.braking, false);
+});
+
 test('physics: drifting fills the boost meter and boost raises top speed', () => {
   const track = buildTrack();
   const p = pointAt(track, 500);

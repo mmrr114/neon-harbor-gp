@@ -53,6 +53,16 @@ Race rituals play out in both views: the **start lights** on the gantry (three
 reds, then green at lights-out), **drift-score popups** while you slide
 (`DRIFT +n`, chaining up to ×5), **overtake callouts** when you gain a place,
 and **sector splits** (S1/S2 delta against your best lap) at two points per lap.
+
+The cars fight, not just race: **car-to-car contact** with real momentum
+exchange — side impacts shove rivals wide, rear shunts send them sliding,
+hard hits leave scratch decals and a hit-stop beat — and the AI fights back
+with **defensive blocking** (telegraphed by a gold chevron), **shoulder
+bumps** and named **rivalries**: a RIVAL chip flags the duel when your named
+rival is right ahead or behind, and the contact calls it live — `CLASH`,
+`NEAR MISS` combos and `BUMP` callouts, with sparks, debris, screen shake,
+speed lines and impact audio. Sera Katsuragi and Odette Marchand are the
+grid's headline duel; every driver has a rival, listed on their codex card.
 And calling it all live from the booth is **Riko Tachibana**, the voice of the
 Neon Coast League: her LIVE commentary panel follows every race event as it
 happens — lights-out, overtakes, drift chains, item pickups and uses, skill
@@ -121,11 +131,11 @@ and skills and the race-variable recap, and the paddock codex (teams & drivers,
 race queens, team presentation with the queens in racing suits, traits/skills/
 items compendium, the circuit — per venue, with the other two on the calendar
 — signature lines, live commentary) on **C** from the title.
-Staged screenshots: `?shot=start|play|end|title` — the cover is the track
-select with its three colourful circuit maps, play is chase-view action with
-Riko's LIVE commentary panel and the dashboard, end is top-down action on
-Volt District's neon streets, and title is the pre-race grid with Riko's
-broadcast intro. `?venue=X&view=Y`
+Staged screenshots: `?shot=start|play|end|title` — `1-start.jpg` is the cover,
+a chase-view clash with Riko's LIVE commentary panel and the dashboard;
+`2-play.jpg` is a top-down multi-car battle at the hairpin; `3-end.jpg` is the
+track select with its three colourful circuit maps; `4-title.jpg` is the
+pre-race grid with the Harbour Lights and Riko's broadcast intro. `?venue=X&view=Y`
 overrides the staged venue and camera (X = harbour, sunset or volt;
 Y = top or chase).
 

@@ -81,8 +81,13 @@ export function stageShot(name, game, opts = {}) {
     const player = game.player;
     const sera = game.cars[4];
     // Sera alongside and just ahead, close enough to read as contact in the
-    // chase view: her rear wing fills the frame ahead of the player's nose.
-    placeStagedCar(game, sera, player.progress + 180, -30, 520);
+    // chase view: her rear wing fills the frame ahead of the player's nose. She
+    // sits well out to the left (lateral -60): at -30 she hid behind the
+    // player's own roofline and the clash read as a car directly ahead. At the
+    // same 180 px gap she rides up-left of the player's nose, clear of the
+    // dashboard below and of Riko's panel to the left — a shallower gap put her
+    // behind the dashboard instead.
+    placeStagedCar(game, sera, player.progress + 180, -60, 520);
     placeStagedCar(game, player, player.progress, 0, 520);
     sera.wear = 2;
     player.wear = 1;
