@@ -1,18 +1,25 @@
 // Everything on screen. The static harbour — water, land, asphalt, kerbs, grandstands,
-// cranes — is painted once to an offscreen canvas; each frame draws that canvas through
-// the camera transform, then the cars, particles and HUD. Screens: title, track overview,
-// countdown, race, pause, results.
+// cranes, billboards, floodlights, pit buildings — is painted once to an offscreen
+// canvas; each frame draws that canvas through the camera transform, then the animated
+// water shimmer and crowd wave, the cars, particles and HUD. Screens: title, track
+// overview, pre-race grid, paddock codex, countdown, race, pause, results (podium).
 
 import { CAR, GAME_TITLE, LIVERIES, PALETTE, FONT, TRACK_NAME, TOTAL_LAPS, TRACK_WIDTH, VIEW, WORLD } from './config.js';
 import { formatClock, formatTime } from './race.js';
 import { pointAt } from './track.js';
+import { CIRCUIT, DRIVERS, LEAGUE, QUEENS, TEAMS } from './world.js';
+import { drawLaurel, drawQueenPlate, drawQueenPortrait } from './queens.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_OVERVIEW = 'overview';
+export const SCREEN_GRID = 'grid';
+export const SCREEN_CODEX = 'codex';
 export const SCREEN_COUNTDOWN = 'countdown';
 export const SCREEN_RACE = 'race';
 export const SCREEN_PAUSED = 'paused';
 export const SCREEN_RESULTS = 'results';
+
+export const CODEX_TABS = ['TEAMS & DRIVERS', 'RACE QUEENS', 'THE CIRCUIT'];
 
 function ordinal(n) {
   return n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`;
@@ -44,8 +51,46 @@ function text(ctx, str, x, y, font, color, align = 'left', baseline = 'alphabeti
   ctx.fillText(str, x, y);
 }
 
+/** Wrap `str` to lines no wider than `maxW` (canvas measure). */
+function wrapText(ctx, str, maxW) {
+  const words = str.split(' ');
+  const lines = [];
+  let line = '';
+  for (const word of words) {
+    const next = line ? `${line} ${word}` : word;
+    if (ctx.measureText(next).width > maxW && line) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+/** A small chequered flag, drawn at (x, y) with square size `s`. */
+function drawMiniFlag(ctx, x, y, s, cols = 6, rows = 4) {
+  for (let r = 0; r < rows; r += 1) {
+    for (let c = 0; c < cols; c += 1) {
+      ctx.fillStyle = (r + c) % 2 === 0 ? '#14161c' : '#f5f2e8';
+      ctx.fillRect(x + c * s, y + r * s, s, s);
+    }
+  }
+  ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x, y, cols * s, rows * s);
+}
+
 /** A grandstand block: base, roof and rows of crowd dots, drawn at (x, y) rotated `angle`. */
-function drawGrandstand(ctx, rng, x, y, w, h, angle) {
+const GRANDSTANDS = [
+  { x: 950, y: 1590, w: 700, h: 64, angle: 0 },
+  { x: 1350, y: 268, w: 520, h: 56, angle: Math.PI },
+  { x: 2360, y: 700, w: 300, h: 56, angle: Math.PI / 2 },
+];
+
+function drawGrandstand(ctx, rng, g) {
+  const { x, y, w, h, angle } = g;
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
@@ -112,6 +157,27 @@ function drawContainers(ctx, x, y, angle, rng) {
       ctx.strokeRect(c * 34 - 4, -r * 16 - 14, 30, 14);
     }
   }
+  ctx.restore();
+}
+
+/** A neon billboard: glowing frame, event/team name, placed at (x, y) rotated `angle`. */
+function drawBillboard(ctx, x, y, w, h, angle, label, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 18;
+  ctx.fillStyle = '#0b1020';
+  ctx.fillRect(-w / 2, -h / 2, w, h);
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(-w / 2, -h / 2, w, h);
+  ctx.font = `800 ${Math.floor(h * 0.52)}px ${FONT}`;
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 0, 1);
   ctx.restore();
 }
 
@@ -212,6 +278,20 @@ export function createRenderer(canvas, track, rng) {
       t.stroke();
     }
   }
+  // Chevron runoff paint on the outside of the sharpest corners.
+  for (let i = 0; i < samples.length; i += 30) {
+    const s = samples[i];
+    if (Math.abs(s.curv) < 0.0045) continue;
+    const side = s.curv > 0 ? -1 : 1;
+    const cx = s.x + s.nx * side * (TRACK_WIDTH / 2 + 34);
+    const cy = s.y + s.ny * side * (TRACK_WIDTH / 2 + 34);
+    t.save();
+    t.translate(cx, cy);
+    t.rotate(Math.atan2(s.ty, s.tx) + 0.6);
+    t.fillStyle = 'rgba(245, 242, 232, 0.4)';
+    t.fillRect(-11, -3, 22, 6);
+    t.restore();
+  }
   // Chequered start/finish line at sample 0.
   {
     const s = samples[0];
@@ -229,7 +309,8 @@ export function createRenderer(canvas, track, rng) {
       }
     }
     t.restore();
-    // Start gantry posts with a gold beam across the straight.
+    // Start gantry: posts, gold beam and a lit green light in the pod. (No event
+    // sign board: it sat right where the Harbour Lights stand on the grid screen.)
     t.save();
     t.translate(s.x, s.y);
     t.rotate(Math.atan2(s.ty, s.tx));
@@ -238,6 +319,20 @@ export function createRenderer(canvas, track, rng) {
     t.fillRect(-6, TRACK_WIDTH / 2, 12, 16);
     t.fillStyle = '#f2c94c';
     t.fillRect(-8, -TRACK_WIDTH / 2 - 14, 16, 8);
+    // Light pod on the beam: red and amber dim, green lit for the race.
+    for (const [dy, color, lit] of [[-52, '#ff2b2b', false], [0, '#ffb02e', false], [52, '#37e08b', true]]) {
+      t.fillStyle = lit ? color : shade(color, 0.35);
+      t.beginPath();
+      t.arc(0, dy, 6.5, 0, Math.PI * 2);
+      t.fill();
+      if (lit) {
+        t.strokeStyle = 'rgba(55, 224, 139, 0.5)';
+        t.lineWidth = 3;
+        t.beginPath();
+        t.arc(0, dy, 10, 0, Math.PI * 2);
+        t.stroke();
+      }
+    }
     t.restore();
   }
   // Tyre stacks at the sharpest apexes.
@@ -265,15 +360,73 @@ export function createRenderer(canvas, track, rng) {
       }
     }
   }
+  // Floodlight glow pools along the loop, with a mast on the outside of each one.
+  for (let f = 0; f < 6; f += 1) {
+    const p = pointAt(track, track.totalLength * (0.03 + f * 0.19));
+    const glow = t.createRadialGradient(p.x, p.y, 10, p.x, p.y, 280);
+    glow.addColorStop(0, 'rgba(190, 225, 255, 0.10)');
+    glow.addColorStop(1, 'rgba(190, 225, 255, 0)');
+    t.fillStyle = glow;
+    t.beginPath();
+    t.arc(p.x, p.y, 280, 0, Math.PI * 2);
+    t.fill();
+    const side = f % 2 === 0 ? 1 : -1;
+    const mx = p.x + p.nx * side * (TRACK_WIDTH / 2 + 46);
+    const my = p.y + p.ny * side * (TRACK_WIDTH / 2 + 46);
+    t.strokeStyle = '#39415a';
+    t.lineWidth = 5;
+    t.beginPath();
+    t.moveTo(mx, my);
+    t.lineTo(mx + p.nx * side * -30, my + p.ny * side * -30);
+    t.stroke();
+    t.fillStyle = '#ffe9a8';
+    t.beginPath();
+    t.arc(mx + p.nx * side * -30, my + p.ny * side * -30, 6, 0, Math.PI * 2);
+    t.fill();
+  }
+  // Neon billboards: event and team names around the district. The grid screen's
+  // camera looks at the start straight, so none of these may sit behind the queens:
+  // the event billboard lives in the central infield, NIGHTFORGE on the north-west quay.
+  drawBillboard(t, 1650, 1150, 300, 46, 0, 'NEON HARBOR GP', PALETTE.cyan);
+  drawBillboard(t, 2430, 700, 260, 44, Math.PI / 2, 'SCARLET UNION', '#ff2e88');
+  drawBillboard(t, 900, 240, 260, 44, 0, 'VOLT FORGE', '#a6ff00');
+  drawBillboard(t, 250, 500, 260, 44, Math.PI / 2, 'NIGHTFORGE', '#8b5cff');
+  drawBillboard(t, 2200, 1480, 300, 44, 0, 'HARBOUR LIGHTS', PALETTE.gold);
   // Grandstands along the start straight and the top straight.
-  drawGrandstand(t, rng, 950, 1590, 700, 64, 0);
-  drawGrandstand(t, rng, 1350, 268, 520, 56, Math.PI);
-  drawGrandstand(t, rng, 2360, 700, 300, 56, Math.PI / 2);
+  for (const g of GRANDSTANDS) drawGrandstand(t, rng, g);
   // Cranes and containers on the west quay.
   drawCrane(t, 330, 800, 1.15, 0.35);
   drawCrane(t, 330, 1130, 1.0, -0.3);
   drawContainers(t, 260, 1420, 0.1, rng);
   drawContainers(t, 2380, 1420, -0.15, rng);
+  // Pit-lane buildings in the east infield, beside the top straight's run-off.
+  // (They used to stand north of the start straight, where their GARAGE labels sat
+  // behind the Harbour Lights on the grid screen; the south side is taken by the
+  // grandstand and would crowd the title screen's BEST LAP line.)
+  {
+    const teamColors = ['#19d3ff', '#ff2e88', '#a6ff00', '#8b5cff', '#ff7a00', '#ffd500'];
+    for (let b = 0; b < 6; b += 1) {
+      const bx = 1212 + b * 138;
+      const by = 800;
+      t.fillStyle = '#1b2130';
+      roundRect(t, bx, by, 122, 46, 6);
+      t.fill();
+      t.strokeStyle = '#39415a';
+      t.lineWidth = 2;
+      t.stroke();
+      t.fillStyle = teamColors[b];
+      t.fillRect(bx, by, 122, 7);
+      t.fillStyle = 'rgba(242, 201, 76, 0.75)';
+      for (let wx = bx + 10; wx < bx + 112; wx += 20) {
+        if (rng() < 0.6) t.fillRect(wx, by + 16, 8, 6);
+      }
+      t.font = `800 13px ${FONT}`;
+      t.fillStyle = '#e8e6da';
+      t.textAlign = 'center';
+      t.textBaseline = 'middle';
+      t.fillText(b === 0 ? 'PIT LANE' : `GARAGE ${b}`, bx + 61, by + 36);
+    }
+  }
   // Infield buildings with lit windows.
   const buildings = [
     [1050, 700, 180, 110], [1450, 800, 150, 90], [1150, 1050, 220, 120],
@@ -346,7 +499,18 @@ export function createRenderer(canvas, track, rng) {
   }
 
   // ---- Cars ------------------------------------------------------------------
-  function drawCar(x, y, angle, scale, livery, boosting) {
+  // Four body styles, one per team pair: dart (long nose), wide (broad rear wing),
+  // fin (shark fin), low (rounded). The livery colour and number stay per driver.
+  const BODY_STYLES = [
+    { nose: 19, wing: 20, stripe: 'single' },
+    { nose: 17, wing: 24, stripe: 'twin' },
+    { nose: 18, wing: 20, stripe: 'chevron' },
+    { nose: 16, wing: 22, stripe: 'single' },
+  ];
+
+  function drawCar(x, y, angle, scale, livery, boosting, braking) {
+    const style = BODY_STYLES[Math.max(0, LIVERIES.indexOf(livery)) % 4];
+    const nose = style.nose;
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
@@ -355,6 +519,19 @@ export function createRenderer(canvas, track, rng) {
     ctx.beginPath();
     ctx.ellipse(1, 3, 20, 11, 0, 0, Math.PI * 2);
     ctx.fill();
+    // Headlight glow cones at dusk: a soft wedge ahead of the nose.
+    const beam = ctx.createLinearGradient(nose - 2, 0, nose + 30, 0);
+    beam.addColorStop(0, 'rgba(255, 246, 192, 0.20)');
+    beam.addColorStop(1, 'rgba(255, 246, 192, 0)');
+    ctx.fillStyle = beam;
+    ctx.beginPath();
+    ctx.moveTo(nose - 2, -6);
+    ctx.lineTo(nose + 30, -13);
+    ctx.lineTo(nose + 30, 13);
+    ctx.lineTo(nose - 2, 6);
+    ctx.closePath();
+    ctx.fill();
+    // Wheels.
     ctx.fillStyle = '#101216';
     ctx.fillRect(9, -12, 8, 4);
     ctx.fillRect(9, 8, 8, 4);
@@ -362,14 +539,24 @@ export function createRenderer(canvas, track, rng) {
     ctx.fillRect(-15, 8, 8, 4);
     // Rear wing and front wing.
     ctx.fillStyle = '#141821';
-    ctx.fillRect(-20, -11, 4, 22);
+    ctx.fillRect(-20, -style.wing / 2, 4, style.wing);
     ctx.fillRect(15, -10, 3, 20);
+    // Shark fin on the engine cover for the fin style.
+    if (style.stripe === 'chevron') {
+      ctx.fillStyle = shade(livery.color, 0.6);
+      ctx.beginPath();
+      ctx.moveTo(-16, 0);
+      ctx.lineTo(-4, -3);
+      ctx.lineTo(-4, 3);
+      ctx.closePath();
+      ctx.fill();
+    }
     // Body: tapered nose, livery colour.
     ctx.beginPath();
     ctx.moveTo(-17, -9);
     ctx.lineTo(8, -9);
-    ctx.lineTo(17, -6);
-    ctx.lineTo(17, 6);
+    ctx.lineTo(nose, -6);
+    ctx.lineTo(nose, 6);
     ctx.lineTo(8, 9);
     ctx.lineTo(-17, 9);
     ctx.closePath();
@@ -378,13 +565,30 @@ export function createRenderer(canvas, track, rng) {
     ctx.strokeStyle = shade(livery.color, 0.55);
     ctx.lineWidth = 1.5;
     ctx.stroke();
-    // Accent centre stripe.
+    // Livery stripes.
     ctx.strokeStyle = livery.accent;
     ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(-16, 0);
-    ctx.lineTo(14, 0);
-    ctx.stroke();
+    if (style.stripe === 'twin') {
+      ctx.beginPath();
+      ctx.moveTo(-16, -3.5);
+      ctx.lineTo(nose - 3, -3.5);
+      ctx.moveTo(-16, 3.5);
+      ctx.lineTo(nose - 3, 3.5);
+      ctx.stroke();
+    } else if (style.stripe === 'chevron') {
+      ctx.beginPath();
+      ctx.moveTo(-16, 0);
+      ctx.lineTo(-2, -5);
+      ctx.lineTo(nose - 3, 0);
+      ctx.lineTo(-2, 5);
+      ctx.closePath();
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(-16, 0);
+      ctx.lineTo(nose - 3, 0);
+      ctx.stroke();
+    }
     // Cockpit and windshield.
     ctx.fillStyle = '#16202e';
     roundRect(ctx, -5, -6, 11, 12, 3);
@@ -400,9 +604,22 @@ export function createRenderer(canvas, track, rng) {
     // Headlights.
     ctx.fillStyle = '#fff6c0';
     ctx.beginPath();
-    ctx.arc(16, -5, 1.8, 0, Math.PI * 2);
-    ctx.arc(16, 5, 1.8, 0, Math.PI * 2);
+    ctx.arc(nose - 1, -5, 1.8, 0, Math.PI * 2);
+    ctx.arc(nose - 1, 5, 1.8, 0, Math.PI * 2);
     ctx.fill();
+    // Brake-light flare: glowing red at the rear wing while braking.
+    if (braking) {
+      ctx.fillStyle = 'rgba(255, 43, 43, 0.35)';
+      ctx.beginPath();
+      ctx.arc(-20, -6, 7, 0, Math.PI * 2);
+      ctx.arc(-20, 6, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ff2b2b';
+      ctx.beginPath();
+      ctx.arc(-20, -6, 3, 0, Math.PI * 2);
+      ctx.arc(-20, 6, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
     if (boosting) {
       ctx.fillStyle = '#ff9a2e';
       ctx.beginPath();
@@ -415,13 +632,62 @@ export function createRenderer(canvas, track, rng) {
     ctx.restore();
   }
 
-  function drawRaceScene(game, zoom, camX, camY) {
+  /** Animated water shimmer along the basin edge and the outer water (world coords). */
+  function drawWaterShimmer(nowMs) {
+    ctx.strokeStyle = 'rgba(140, 190, 255, 0.16)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 14; i += 1) {
+      const y = 690 + i * 40;
+      const a = 0.10 + 0.06 * Math.sin(nowMs / 520 + i * 1.3);
+      ctx.globalAlpha = Math.max(0.04, a);
+      ctx.beginPath();
+      ctx.arc(398, y, 12 + (i % 3) * 6, 0.3, Math.PI - 0.3);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 10; i += 1) {
+      const x = 320 + i * 200;
+      const a = 0.08 + 0.05 * Math.sin(nowMs / 640 + i * 2.1);
+      ctx.globalAlpha = Math.max(0.03, a);
+      ctx.beginPath();
+      ctx.arc(x, 72, 18 + (i % 2) * 8, 0.3, Math.PI - 0.3);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** The grandstand crowd doing the wave (world coords, over the baked crowd). */
+  function drawCrowdWave(nowMs) {
+    const crowd = ['#f2c94c', '#ff2e88', '#19d3ff', '#eef1f5', '#a6ff00', '#ff7a00'];
+    for (const g of GRANDSTANDS) {
+      ctx.save();
+      ctx.translate(g.x, g.y);
+      ctx.rotate(g.angle);
+      const cols = Math.floor(g.w / 18);
+      const rows = Math.floor((g.h - 16) / 14);
+      for (let r = 0; r < rows; r += 1) {
+        for (let c = 0; c < cols; c += 1) {
+          const wave = Math.sin(nowMs / 320 + c * 0.8 + r * 1.7) * 2;
+          ctx.fillStyle = crowd[(c * 3 + r * 7) % crowd.length];
+          ctx.globalAlpha = 0.85;
+          ctx.beginPath();
+          ctx.arc(-g.w / 2 + 15 + c * 18, -g.h / 2 + 22 + r * 14 + wave, 2.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawRaceScene(game, zoom, camX, camY, nowMs = 0) {
     ctx.setTransform(zoom, 0, 0, zoom, VIEW.width / 2 - camX * zoom, VIEW.height / 2 - camY * zoom);
     ctx.drawImage(trackCanvas, 0, 0);
+    drawWaterShimmer(nowMs);
+    drawCrowdWave(nowMs);
     game.particles.draw(ctx);
     const ordered = [...game.cars].sort((a, b) => (a === game.player ? 1 : 0) - (b === game.player ? 1 : 0));
     for (const car of ordered) {
-      drawCar(car.x, car.y, car.angle, 1, LIVERIES[car.liveryIndex], car.boosting);
+      drawCar(car.x, car.y, car.angle, 1, LIVERIES[car.liveryIndex], car.boosting, car.braking);
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
@@ -433,13 +699,27 @@ export function createRenderer(canvas, track, rng) {
     ctx.setTransform(scale, 0, 0, scale, ox, oy);
     ctx.drawImage(trackCanvas, 0, 0);
     for (const car of game.cars) {
-      drawCar(car.x, car.y, car.angle, 1, LIVERIES[car.liveryIndex], false);
+      drawCar(car.x, car.y, car.angle, 1, LIVERIES[car.liveryIndex], false, false);
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (dim > 0) {
       ctx.fillStyle = `rgba(5, 10, 20, ${dim})`;
       ctx.fillRect(0, 0, VIEW.width, VIEW.height);
     }
+  }
+
+  /** Dusk light over a race view: indigo from the top, a warm glow along the bottom. */
+  function drawDuskOverlay() {
+    const top = ctx.createLinearGradient(0, 0, 0, 140);
+    top.addColorStop(0, 'rgba(24, 16, 64, 0.20)');
+    top.addColorStop(1, 'rgba(24, 16, 64, 0)');
+    ctx.fillStyle = top;
+    ctx.fillRect(0, 0, VIEW.width, 140);
+    const bottom = ctx.createLinearGradient(0, VIEW.height - 110, 0, VIEW.height);
+    bottom.addColorStop(0, 'rgba(255, 122, 0, 0)');
+    bottom.addColorStop(1, 'rgba(255, 122, 0, 0.07)');
+    ctx.fillStyle = bottom;
+    ctx.fillRect(0, VIEW.height - 110, VIEW.width, 110);
   }
 
   function panel(x, y, w, h) {
@@ -456,6 +736,23 @@ export function createRenderer(canvas, track, rng) {
     text(ctx, ordinal(player.position), 28, 52, '800 36px ' + FONT, '#ffffff');
     text(ctx, `/ ${game.cars.length}`, 28 + ctx.measureText(ordinal(player.position)).width + 8, 52, '600 18px ' + FONT, PALETTE.muted);
     text(ctx, player.finished ? 'FINISH' : `LAP ${Math.min(player.lapsDone + 1, TOTAL_LAPS)}/${TOTAL_LAPS}`, 28, 82, '700 17px ' + FONT, PALETTE.gold);
+    // Left edge: position tower — running order 1-8 with team colours.
+    const order = [...game.cars].sort((a, b) => a.position - b.position);
+    panel(14, 108, 122, 8 * 17 + 10);
+    order.forEach((car, i) => {
+      const y = 108 + 10 + i * 17;
+      if (car === player) {
+        ctx.fillStyle = 'rgba(25, 211, 255, 0.16)';
+        roundRect(ctx, 17, y - 11, 116, 16, 4);
+        ctx.fill();
+      }
+      text(ctx, String(i + 1), 24, y + 2, '800 11px ' + FONT, i < 3 ? PALETTE.gold : PALETTE.muted);
+      ctx.fillStyle = LIVERIES[car.liveryIndex].color;
+      ctx.beginPath();
+      ctx.arc(44, y - 3, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      text(ctx, DRIVERS[car.liveryIndex].short, 54, y + 2, '700 11px ' + FONT, car === player ? PALETTE.cyan : '#e8e6da');
+    });
     // Top-centre: race clock and current lap.
     const lapMs = race.started ? race.clockMs - player.lapStartMs : 0;
     text(ctx, formatClock(race.clockMs), VIEW.width / 2, 40, '700 26px ' + FONT, '#ffffff', 'center');
@@ -502,60 +799,233 @@ export function createRenderer(canvas, track, rng) {
     ctx.save();
     ctx.shadowColor = PALETTE.cyan;
     ctx.shadowBlur = 26;
-    text(ctx, GAME_TITLE, VIEW.width / 2, 108, '800 64px ' + FONT, '#ffffff', 'center');
+    text(ctx, GAME_TITLE, VIEW.width / 2, 100, '800 64px ' + FONT, '#ffffff', 'center');
     ctx.restore();
-    text(ctx, 'A NEON-DUSK HARBOUR CIRCUIT  •  3 LAPS  •  8 CARS', VIEW.width / 2, 146, '600 15px ' + FONT, PALETTE.gold, 'center');
-    drawCar(VIEW.width / 2, 300, -0.12, 3.4, LIVERIES[0], false);
-    text(ctx, 'DRIFT TO FILL BOOST  •  SHIFT TO SPEND IT', VIEW.width / 2, 386, '600 15px ' + FONT, '#e8e6da', 'center');
+    text(ctx, 'A NEON-DUSK HARBOUR CIRCUIT  •  3 LAPS  •  8 CARS', VIEW.width / 2, 138, '600 15px ' + FONT, PALETTE.gold, 'center');
+    // The hero car, and beside it the Harbour Lights captain presenting the event.
+    drawCar(365, 295, -0.12, 3.2, LIVERIES[0], false, false);
+    drawQueenPortrait(ctx, QUEENS[0], 640, 178, 1.35, nowMs);
+    drawQueenPlate(ctx, QUEENS[0], 721, 428, 186);
+    text(ctx, 'DRIFT TO FILL BOOST  •  SHIFT TO SPEND IT', 365, 388, '600 15px ' + FONT, '#e8e6da', 'center');
     const pulse = 0.75 + 0.25 * Math.sin(nowMs / 450);
     ctx.globalAlpha = pulse;
-    text(ctx, 'PRESS ENTER OR CLICK TO RACE', VIEW.width / 2, 436, '800 22px ' + FONT, PALETTE.cyan, 'center');
+    text(ctx, 'PRESS ENTER OR CLICK TO RACE', 430, 448, '800 22px ' + FONT, PALETTE.cyan, 'center');
     ctx.globalAlpha = 1;
     const best = game.bestLapMs;
-    text(ctx, best ? `BEST LAP  ${formatTime(best)}` : 'NO LAP SET YET — BE THE FIRST', VIEW.width / 2, 472, '600 14px ' + FONT, PALETTE.muted, 'center');
-    text(ctx, 'ARROWS / WASD DRIVE  •  SPACE HANDBRAKE  •  SHIFT BOOST  •  P PAUSE', VIEW.width / 2, 512, '600 12px ' + FONT, PALETTE.muted, 'center');
+    text(ctx, best ? `BEST LAP  ${formatTime(best)}` : 'NO LAP SET YET — BE THE FIRST', VIEW.width / 2, 478, '600 14px ' + FONT, PALETTE.muted, 'center');
+    text(ctx, 'ARROWS / WASD DRIVE  •  SPACE HANDBRAKE  •  SHIFT BOOST  •  P PAUSE', VIEW.width / 2, 502, '600 12px ' + FONT, PALETTE.muted, 'center');
+    text(ctx, 'PRESS C — PADDOCK CODEX  •  TEAMS, DRIVERS & THE HARBOUR LIGHTS', VIEW.width / 2, 524, '600 12px ' + FONT, PALETTE.gold, 'center');
   }
 
   function drawOverview(game) {
     drawOverviewBackdrop(game, 0);
-    panel(20, 16, 420, 108);
+    panel(20, 16, 460, 128);
     text(ctx, TRACK_NAME.toUpperCase(), 38, 52, '800 30px ' + FONT, '#ffffff');
     text(ctx, `${GAME_TITLE}  •  ${(track.totalLength / 1000).toFixed(1)} KM  •  ${TOTAL_LAPS} LAPS  •  8 CARS`, 38, 80, '600 13px ' + FONT, PALETTE.gold);
     text(ctx, 'START ON THE SOUTH QUAY — HAIRPINS EAST AND NORTH-WEST', 38, 102, '600 12px ' + FONT, PALETTE.muted);
+    text(ctx, `${LEAGUE.name.toUpperCase()}  •  ${LEAGUE.season.toUpperCase()} — SHOWCASE NIGHT ROUND`, 38, 124, '600 12px ' + FONT, PALETTE.cyan);
     panel(VIEW.width - 300, VIEW.height - 92, 280, 72);
     const best = game.bestLapMs;
     text(ctx, best ? `BEST LAP  ${formatTime(best)}` : 'BEST LAP  —', VIEW.width - 160, VIEW.height - 58, '700 16px ' + FONT, '#ffffff', 'center');
-    text(ctx, 'PRESS ENTER TO START THE RACE', VIEW.width - 160, VIEW.height - 32, '700 14px ' + FONT, PALETTE.cyan, 'center');
+    text(ctx, 'PRESS ENTER — SEE THE GRID', VIEW.width - 160, VIEW.height - 32, '700 14px ' + FONT, PALETTE.cyan, 'center');
   }
 
+  /** The pre-race grid: the 8 cars on their slots, the four Harbour Lights lining
+   * the grid with name plates, and the start lights waiting overhead. */
+  function drawGrid(game, nowMs) {
+    const camX = 800;
+    const camY = 1400;
+    const zoom = 0.72;
+    ctx.setTransform(zoom, 0, 0, zoom, VIEW.width / 2 - camX * zoom, VIEW.height / 2 - camY * zoom);
+    ctx.drawImage(trackCanvas, 0, 0);
+    drawWaterShimmer(nowMs);
+    const ordered = [...game.cars].sort((a, b) => (a === game.player ? 1 : 0) - (b === game.player ? 1 : 0));
+    for (const car of ordered) {
+      drawCar(car.x, car.y, car.angle, 1, LIVERIES[car.liveryIndex], false, false);
+    }
+    // The Harbour Lights stand on the kerb edge north of the grid, feet at y 1330.
+    // Spaced 200 px apart so portraits and name plates never overlap.
+    const queenX = [560, 760, 960, 1160];
+    queenX.forEach((qx, i) => {
+      drawQueenPortrait(ctx, QUEENS[i], qx - 69, 1129, 1.15, nowMs);
+    });
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // Name plates in screen space, projected from the queens' world positions.
+    const toScreen = (wx, wy) => [(wx - camX) * zoom + VIEW.width / 2, (wy - camY) * zoom + VIEW.height / 2];
+    queenX.forEach((qx, i) => {
+      const [sx, sy] = toScreen(qx, 1345);
+      drawQueenPlate(ctx, QUEENS[i], sx, sy, 140);
+    });
+    // Header; the start lights live on the countdown screen, so the grid stays clean.
+    panel(VIEW.width / 2 - 210, 8, 420, 60);
+    text(ctx, 'THE GRID', VIEW.width / 2, 36, '800 26px ' + FONT, '#ffffff', 'center');
+    text(ctx, 'HARBOUR LOOP  •  8 CARS  •  3 LAPS', VIEW.width / 2, 60, '600 13px ' + FONT, PALETTE.gold, 'center');
+    text(ctx, 'HARBOUR LIGHTS PRESENT THE GRID', VIEW.width / 2, 492, '600 13px ' + FONT, PALETTE.muted, 'center');
+    text(ctx, 'PRESS ENTER — LIGHTS OUT', VIEW.width / 2, 520, '800 20px ' + FONT, PALETTE.cyan, 'center');
+  }
+
+  /** The paddock codex: tabs for teams & drivers, the race queens, and the circuit. */
+  function drawCodex(game, tab, nowMs) {
+    drawOverviewBackdrop(game, 0.62);
+    panel(20, 14, 920, 60);
+    text(ctx, 'PADDOCK — CODEX', 40, 52, '800 26px ' + FONT, '#ffffff');
+    text(ctx, `${LEAGUE.name.toUpperCase()}  •  ${LEAGUE.season.toUpperCase()}  •  SHOWCASE NIGHT ROUND`, 920, 52, '600 13px ' + FONT, PALETTE.gold, 'right');
+    CODEX_TABS.forEach((label, i) => {
+      const tx = 20 + i * 212;
+      ctx.fillStyle = i === tab ? 'rgba(242, 201, 76, 0.18)' : PALETTE.panel;
+      roundRect(ctx, tx, 88, 200, 36, 8);
+      ctx.fill();
+      if (i === tab) {
+        ctx.strokeStyle = PALETTE.gold;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      text(ctx, `${i + 1} · ${label}`, tx + 100, 112, '700 14px ' + FONT, i === tab ? PALETTE.gold : '#e8e6da', 'center');
+    });
+    panel(20, 136, 920, 360);
+    if (tab === 0) {
+      // Four team cards, 2x2.
+      TEAMS.forEach((team, ti) => {
+        const cx = 36 + (ti % 2) * 456;
+        const cy = 150 + Math.floor(ti / 2) * 180;
+        ctx.fillStyle = '#101827';
+        roundRect(ctx, cx, cy, 440, 168, 10);
+        ctx.fill();
+        ctx.fillStyle = team.color;
+        ctx.fillRect(cx, cy, 6, 168);
+        text(ctx, team.name.toUpperCase(), cx + 20, cy + 26, '800 18px ' + FONT, '#ffffff');
+        ctx.font = '600 12px ' + FONT;
+        wrapText(ctx, team.identity, 400).forEach((line, li) => {
+          text(ctx, line, cx + 20, cy + 48 + li * 15, '600 12px ' + FONT, PALETTE.muted);
+        });
+        team.drivers.forEach((di, k) => {
+          const d = DRIVERS[di];
+          const dy = cy + 78 + k * 44;
+          ctx.fillStyle = LIVERIES[di].color;
+          ctx.beginPath();
+          ctx.arc(cx + 28, dy - 4, 7, 0, Math.PI * 2);
+          ctx.fill();
+          text(ctx, `#${d.number}  ${d.name.toUpperCase()}`, cx + 42, dy, '700 13px ' + FONT, '#e8e6da');
+          text(ctx, `— ${d.epithet}`, cx + 42 + ctx.measureText(`#${d.number}  ${d.name.toUpperCase()}`).width + 8, dy, '600 12px ' + FONT, PALETTE.gold);
+          ctx.font = '600 11px ' + FONT;
+          wrapText(ctx, d.bio, 400).forEach((line, li) => {
+            text(ctx, line, cx + 20, dy + 17 + li * 13, '600 11px ' + FONT, PALETTE.muted);
+          });
+        });
+      });
+    } else if (tab === 1) {
+      // Four queen profile cards in a row.
+      QUEENS.forEach((queen, qi) => {
+        const cx = 36 + qi * 226;
+        const cy = 148;
+        ctx.fillStyle = '#101827';
+        roundRect(ctx, cx, cy, 215, 340, 10);
+        ctx.fill();
+        drawQueenPortrait(ctx, queen, cx + 50, cy + 8, 0.95, nowMs);
+        text(ctx, queen.name.toUpperCase(), cx + 107, cy + 196, '800 15px ' + FONT, '#ffffff', 'center');
+        text(ctx, queen.role.toUpperCase(), cx + 107, cy + 216, '700 11px ' + FONT, PALETTE.gold, 'center');
+        ctx.font = '600 11px ' + FONT;
+        const plines = wrapText(ctx, queen.personality, 185);
+        plines.forEach((line, li) => {
+          text(ctx, line, cx + 107, cy + 238 + li * 14, '600 11px ' + FONT, '#e8e6da', 'center');
+        });
+        const blines = wrapText(ctx, queen.bio, 185);
+        blines.forEach((line, li) => {
+          text(ctx, line, cx + 107, cy + 238 + plines.length * 14 + 8 + li * 14, '600 11px ' + FONT, PALETTE.muted, 'center');
+        });
+      });
+    } else {
+      // The circuit: history on the left, corners and stats on the right.
+      text(ctx, 'THE CIRCUIT', 40, 168, '800 18px ' + FONT, '#ffffff');
+      ctx.font = '600 13px ' + FONT;
+      let ly = 192;
+      for (const para of CIRCUIT.history) {
+        for (const line of wrapText(ctx, para, 500)) {
+          text(ctx, line, 40, ly, '600 13px ' + FONT, '#e8e6da');
+          ly += 18;
+        }
+        ly += 10;
+      }
+      text(ctx, `${CIRCUIT.name.toUpperCase()}  •  ${CIRCUIT.lengthKm} KM  •  ${CIRCUIT.laps} LAPS  •  8 CARS`, 40, ly + 8, '700 13px ' + FONT, PALETTE.gold);
+      text(ctx, 'CORNERS', 580, 168, '800 18px ' + FONT, '#ffffff');
+      let cy = 192;
+      for (const corner of CIRCUIT.corners) {
+        text(ctx, corner.name.toUpperCase(), 580, cy, '700 14px ' + FONT, PALETTE.cyan);
+        cy += 17;
+        ctx.font = '600 12px ' + FONT;
+        for (const line of wrapText(ctx, corner.note, 340)) {
+          text(ctx, line, 580, cy, '600 12px ' + FONT, '#e8e6da');
+          cy += 15;
+        }
+        cy += 12;
+      }
+      ctx.font = '600 12px ' + FONT;
+      wrapText(ctx, LEAGUE.tagline, 340).forEach((line, li) => {
+        text(ctx, line, 580, 452 + li * 15, '600 12px ' + FONT, PALETTE.muted);
+      });
+    }
+    text(ctx, '← → SWITCH TAB  •  ENTER — BACK TO TITLE', VIEW.width / 2, 522, '600 13px ' + FONT, PALETTE.muted, 'center');
+  }
+
+  /** The podium: the top 3 on their tiers, the Harbour Lights presenting wreath and
+   * trophy, and the full standings below. */
   function drawResults(game) {
     const results = game.race.results || [];
-    drawRaceScene(game, 0.5, game.player.x, game.player.y);
+    drawRaceScene(game, 0.5, game.player.x, game.player.y, 0);
     ctx.fillStyle = 'rgba(5, 10, 20, 0.72)';
     ctx.fillRect(0, 0, VIEW.width, VIEW.height);
     const playerPos = game.player.position;
     panel(180, 36, 600, 468);
     text(ctx, 'RACE COMPLETE', 480, 86, '800 34px ' + FONT, '#ffffff', 'center');
     text(ctx, playerPos === 1 ? 'YOU WIN THE HARBOUR LOOP!' : `YOU FINISHED ${ordinal(playerPos).toUpperCase()} OF ${game.cars.length}`, 480, 118, '700 16px ' + FONT, playerPos === 1 ? PALETTE.gold : PALETTE.cyan, 'center');
-    let y = 152;
+    drawMiniFlag(ctx, 352, 126, 5);
+    drawMiniFlag(ctx, 578, 126, 5);
+    // Podium tiers: 2nd, 1st, 3rd.
+    const tiers = [
+      { x: 370, top: 232, color: '#c8ccd6', label: '2', rank: 1 },
+      { x: 480, top: 204, color: '#f2c94c', label: '1', rank: 0 },
+      { x: 590, top: 246, color: '#c98a4b', label: '3', rank: 2 },
+    ];
+    tiers.forEach(({ x, top, color }) => {
+      ctx.fillStyle = '#141a28';
+      ctx.fillRect(x, top, 110, 288 - top);
+      ctx.fillStyle = color;
+      ctx.fillRect(x, top, 110, 8);
+    });
+    // The top-3 cars parked on their tiers, winner crowned with a laurel.
+    tiers.forEach(({ x, top, rank }) => {
+      const row = results[rank];
+      if (!row) return;
+      drawCar(x + 55, top - 8, -0.12, 0.85, LIVERIES[row.car.liveryIndex], false, false);
+      text(ctx, ordinal(rank + 1), x + 55, top + 26, '800 15px ' + FONT, '#ffffff', 'center');
+      text(ctx, DRIVERS[row.car.liveryIndex].short, x + 55, top + 44, '700 11px ' + FONT, '#e8e6da', 'center');
+    });
+    const winner = results[0];
+    // The laurel is seated on the winner's car (centred on it, wide enough to wrap
+    // it), not floating above it.
+    if (winner) drawLaurel(ctx, 535, 197, 25);
+    // The Harbour Lights present the podium: captain with the flag, trophy bearer.
+    drawQueenPortrait(ctx, QUEENS[0], 196, 148, 0.8, 0);
+    drawQueenPortrait(ctx, QUEENS[1], 684, 148, 0.8, 0);
+    let y = 312;
     for (const row of results) {
       const isPlayer = row.car === game.player;
       if (isPlayer) {
         ctx.fillStyle = 'rgba(25, 211, 255, 0.14)';
-        roundRect(ctx, 200, y - 18, 560, 30, 6);
+        roundRect(ctx, 200, y - 15, 560, 24, 6);
         ctx.fill();
       }
       ctx.fillStyle = LIVERIES[row.car.liveryIndex].color;
       ctx.beginPath();
-      ctx.arc(228, y - 6, 8, 0, Math.PI * 2);
+      ctx.arc(228, y - 5, 7, 0, Math.PI * 2);
       ctx.fill();
-      text(ctx, ordinal(row.car.position), 252, y, '800 16px ' + FONT, '#ffffff');
-      text(ctx, LIVERIES[row.car.liveryIndex].name + (isPlayer ? '  (YOU)' : ''), 306, y, '700 16px ' + FONT, isPlayer ? PALETTE.cyan : '#e8e6da');
-      text(ctx, `BEST ${formatTime(row.car.bestLapMs)}`, 560, y, '600 14px ' + FONT, PALETTE.muted);
-      text(ctx, (row.projected ? '~ ' : '') + formatTime(row.timeMs), 740, y, '700 16px ' + FONT, '#ffffff', 'right');
-      y += 34;
+      text(ctx, ordinal(row.car.position), 252, y, '800 14px ' + FONT, '#ffffff');
+      text(ctx, LIVERIES[row.car.liveryIndex].name + (isPlayer ? '  (YOU)' : ''), 306, y, '700 14px ' + FONT, isPlayer ? PALETTE.cyan : '#e8e6da');
+      text(ctx, `BEST ${formatTime(row.car.bestLapMs)}`, 560, y, '600 13px ' + FONT, PALETTE.muted);
+      text(ctx, (row.projected ? '~ ' : '') + formatTime(row.timeMs), 740, y, '700 14px ' + FONT, '#ffffff', 'right');
+      y += 21;
     }
-    text(ctx, 'PRESS ENTER — BACK TO TITLE', 480, 482, '800 16px ' + FONT, PALETTE.cyan, 'center');
+    text(ctx, 'PRESS ENTER — BACK TO TITLE', 480, 492, '800 15px ' + FONT, PALETTE.cyan, 'center');
   }
 
   return {
@@ -568,13 +1038,18 @@ export function createRenderer(canvas, track, rng) {
         drawTitle(game, nowMs);
       } else if (screen === SCREEN_OVERVIEW) {
         drawOverview(game);
+      } else if (screen === SCREEN_GRID) {
+        drawGrid(game, nowMs);
+      } else if (screen === SCREEN_CODEX) {
+        drawCodex(game, view.codexTab ?? 0, nowMs);
       } else if (screen === SCREEN_RESULTS) {
         drawResults(game);
       } else {
         // Countdown, race and pause all show the live race scene. `view.zoom` is set by
-        // staged screenshots only; live play always uses 0.85.
+        // staged screenshots only; live play uses the camera's speed-based zoom.
         const cam = game.camera;
-        drawRaceScene(game, view.zoom || 0.85, cam.x, cam.y);
+        drawRaceScene(game, view.zoom || cam.zoom || 0.85, cam.x, cam.y, nowMs);
+        drawDuskOverlay();
         drawHud(game);
         if (screen === SCREEN_COUNTDOWN && view.countdownText) {
           const pop = 1 + 0.25 * Math.max(0, 1 - (view.countdownAgeMs ?? 0) / 300);
@@ -589,7 +1064,8 @@ export function createRenderer(canvas, track, rng) {
         if (view.bannerText && nowMs < view.bannerUntilMs) {
           ctx.save();
           ctx.globalAlpha = 0.9;
-          text(ctx, view.bannerText, VIEW.width / 2, 120, '800 30px ' + FONT, PALETTE.gold, 'center');
+          drawMiniFlag(ctx, VIEW.width / 2 - 100, 88, 10, 20, 2);
+          text(ctx, view.bannerText, VIEW.width / 2, 140, '800 30px ' + FONT, PALETTE.gold, 'center');
           ctx.restore();
         }
         if (screen === SCREEN_RACE && game.player.wrongWayTime > 0.7) {

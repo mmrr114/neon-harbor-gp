@@ -18,6 +18,7 @@ export function createCar(liveryIndex, x, y, angle) {
     boost: 0.5,
     drifting: false,
     boosting: false,
+    braking: false,
     offTrack: false,
     speedKmh: 0,
     // Race state, owned by race.js but kept on the car so every module sees one object.
@@ -59,6 +60,8 @@ export function stepCar(car, input, dt, track) {
   const rgtY = fwdX;
   let vF = car.vx * fwdX + car.vy * fwdY;
   let vL = car.vx * rgtX + car.vy * rgtY;
+  // Braking with forward speed: the renderer flares the brake lights on this.
+  car.braking = input.brake && vF > 5;
 
   if (input.throttle) vF += accel * dt;
   if (input.brake) {

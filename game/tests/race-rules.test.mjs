@@ -10,6 +10,7 @@ import { createDriver, driveAI } from '../src/ai.js';
 import { createRace, startRace, updateRace, computePositions, teleportCarToDistance } from '../src/race.js';
 import { autopilotInput, createGame, resetGame, stepGame } from '../src/game.js';
 import { createRandom } from '../src/random.js';
+import { CIRCUIT, DRIVERS, LEAGUE, QUEENS, TEAMS, teamOf } from '../src/world.js';
 
 const FULL_THROTTLE = { throttle: true, brake: false, steer: 0, handbrake: false, boost: false };
 
@@ -304,8 +305,7 @@ test('track: wrappedDelta handles the start-line seam', () => {
   assert.equal(wrappedDelta(100, 150, L), 50);
 });
 
-test('race: teleporting near the finish sets up a real finish', () => {
-  const game = createGame(5);
+test('race: teleporting near the finish sets up a real finish', () => {  const game = createGame(5);
   resetGame(game);
   const { track, race, player } = game;
   teleportCarToDistance(race, player, track.totalLength * TOTAL_LAPS - 60);
@@ -315,4 +315,36 @@ test('race: teleporting near the finish sets up a real finish', () => {
   }
   assert.ok(player.finished, 'teleported player finishes');
   assert.ok(race.over, 'race ends when the player finishes');
+});
+
+test('world: four teams of two drivers cover all eight liveries', () => {
+  assert.equal(TEAMS.length, 4, 'four teams');
+  const covered = TEAMS.flatMap((t) => t.drivers).sort((a, b) => a - b);
+  assert.deepEqual(covered, [0, 1, 2, 3, 4, 5, 6, 7], 'every livery index belongs to exactly one team');
+  assert.equal(DRIVERS.length, 8, 'eight drivers');
+  const numbers = DRIVERS.map((d) => d.number);
+  assert.equal(new Set(numbers).size, 8, 'driver numbers are unique');
+  for (let i = 0; i < 8; i += 1) {
+    const d = DRIVERS[i];
+    assert.ok(teamOf(i), `driver ${i} has a team`);
+    assert.equal(teamOf(i).id, d.team, `driver ${i} team matches`);
+    assert.ok(d.rival >= 0 && d.rival < 8 && d.rival !== i, `driver ${i} has a real rival`);
+    assert.ok(d.epithet.length > 0 && d.bio.length > 0, `driver ${i} has epithet and bio`);
+  }
+  assert.ok(LEAGUE.name.length > 0 && LEAGUE.history.length >= 2, 'league has a name and history');
+  assert.ok(CIRCUIT.corners.length >= 3, 'circuit has named corners');
+});
+
+test('world: the Harbour Lights are four named adults with distinct roles', () => {
+  assert.equal(QUEENS.length, 4, 'four race queens');
+  const roles = QUEENS.map((q) => q.role);
+  assert.equal(new Set(roles).size, 4, 'roles are distinct');
+  const names = QUEENS.map((q) => q.name);
+  assert.equal(new Set(names).size, 4, 'names are distinct');
+  for (const q of QUEENS) {
+    assert.ok(q.age >= 18, `${q.name} is an adult (age ${q.age})`);
+    assert.ok(q.personality.length > 0 && q.bio.length > 0, `${q.name} has a profile`);
+    assert.ok(['flag', 'trophy', 'wreath', 'parasol'].includes(q.accessory), `${q.name} has a ceremony accessory`);
+  }
+  assert.ok(QUEENS.some((q) => q.role.startsWith('Captain')), 'the team has a named captain');
 });

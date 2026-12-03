@@ -2,13 +2,13 @@
 // the screens and the loop; shots.js and the tests drive this module directly. A fresh
 // createGame(seed) is fully deterministic.
 
-import { BEST_LAP_KEY, CAR_COUNT } from './config.js';
+import { BEST_LAP_KEY, CAR_COUNT, TRACK_WIDTH } from './config.js';
 import { createRandom } from './random.js';
 import { buildTrack, pointAt } from './track.js';
 import { createCar, stepCar } from './physics.js';
 import { createDriver, driveAI } from './ai.js';
 import { createRace, startRace, updateRace, computePositions } from './race.js';
-import { createParticles, spawnBoostFlame, spawnDriftSmoke, spawnOffTrackDust } from './particles.js';
+import { createParticles, spawnBoostFlame, spawnDriftSmoke, spawnKerbSparks, spawnOffTrackDust } from './particles.js';
 
 export function createGame(seed) {
   const rng = createRandom(seed);
@@ -73,6 +73,11 @@ export function stepGame(game, playerInput, dt) {
     if (fx.drifting && car.speedKmh > 60) spawnDriftSmoke(particles, car);
     if (fx.boosting) spawnBoostFlame(particles, car);
     if (fx.offTrack && car.speedKmh > 60) spawnOffTrackDust(particles, car);
+    // Riding the kerb at speed throws sparks from the loaded wheel.
+    const kerbEdge = TRACK_WIDTH / 2;
+    if (!fx.offTrack && Math.abs(fx.lateral) > kerbEdge - 14 && car.speedKmh > 200 && game.rng() < 0.5) {
+      spawnKerbSparks(particles, car, fx.lateral > 0 ? 1 : -1);
+    }
   }
   updateRace(race, dt);
   computePositions(race);

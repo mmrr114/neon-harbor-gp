@@ -35,8 +35,20 @@ export async function runSelfTest(h) {
   try {
     if (h.getScreen() !== 'title') fail(`expected title, got ${h.getScreen()}`);
     await frames(3);
+    // The paddock codex: open it, switch a tab, come back.
+    h.dispatchKey('KeyC');
+    await waitScreen('codex', 'codex');
+    h.dispatchKey('ArrowRight');
+    await frames(3);
+    // A bare keydown stays held: release it, or the player would steer right forever.
+    h.dispatchKey('ArrowRight', 'keyup');
+    if (h.getScreen() !== 'codex') fail(`expected codex after tab switch, got ${h.getScreen()}`);
+    h.dispatchKey('Enter');
+    await waitScreen('title', 'title after codex');
     h.dispatchKey('Enter');
     await waitScreen('overview', 'overview');
+    h.dispatchKey('Enter');
+    await waitScreen('grid', 'pre-race grid');
     h.dispatchKey('Enter');
     await waitScreen('countdown', 'countdown');
     await waitScreen('race', 'race start (countdown is 3.6 s of game time)');
@@ -71,8 +83,8 @@ export async function runSelfTest(h) {
     h.dispatchKey('Enter');
     await waitScreen('title', 'title after results');
     if (window.__gameErrors.length > 0) fail(`runtime errors: ${window.__gameErrors.join('; ')}`);
-    window.__selftestResult = 'PASS: title>overview>countdown>race>pause>results>title, 8 standings, 0 errors';
-    status.textContent = 'SELFTEST PASS: title>overview>countdown>race>pause>results>title, 8 standings, 0 errors';
+    window.__selftestResult = 'PASS: title>codex>title>overview>grid>countdown>race>pause>results>title, 8 standings, 0 errors';
+    status.textContent = 'SELFTEST PASS: title>codex>title>overview>grid>countdown>race>pause>results>title, 8 standings, 0 errors';
     document.title = 'SELFTEST PASS';
   } catch (err) {
     if (!document.title.startsWith('SELFTEST FAIL')) {

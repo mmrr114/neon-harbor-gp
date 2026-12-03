@@ -10,9 +10,9 @@
 import { STEP, TOTAL_LAPS } from './config.js';
 import { createRandom } from './random.js';
 import { createGame, readBestLap, resetGame, saveBestLap, stepGame } from './game.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
+import { ACTION_CODEX, ACTION_CONFIRM, ACTION_PAUSE, ACTION_TAB_NEXT, ACTION_TAB_PREV, createInput } from './input.js';
 import { createAudio } from './audio.js';
-import { createRenderer, SCREEN_COUNTDOWN, SCREEN_OVERVIEW, SCREEN_PAUSED, SCREEN_RACE, SCREEN_RESULTS, SCREEN_TITLE } from './render.js';
+import { createRenderer, CODEX_TABS, SCREEN_CODEX, SCREEN_COUNTDOWN, SCREEN_GRID, SCREEN_OVERVIEW, SCREEN_PAUSED, SCREEN_RACE, SCREEN_RESULTS, SCREEN_TITLE } from './render.js';
 import { stageShot } from './shots.js';
 import { teleportCarToDistance } from './race.js';
 
@@ -43,6 +43,7 @@ window.addEventListener('unhandledrejection', (event) => {
 });
 
 let screen = SCREEN_TITLE;
+let codexTab = 0;
 let countdownMs = 0;
 let countdownLabel = '';
 let countdownAgeMs = 0;
@@ -97,6 +98,11 @@ function updateCamera(dt) {
   game.camera.y += (ty - game.camera.y) * k;
   game.camera.x = Math.max(465, Math.min(2135, game.camera.x));
   game.camera.y = Math.max(218, Math.min(1582, game.camera.y));
+  // Speed-based zoom-out: high speed reads faster, eased so it never jumps.
+  const speedFactor = Math.min(1, Math.max(0, player.speedKmh / 260));
+  const targetZoom = 0.85 - 0.12 * speedFactor;
+  const zk = 1 - Math.exp(-2 * dt);
+  game.camera.zoom += (targetZoom - game.camera.zoom) * zk;
 }
 
 function handleActions() {
@@ -105,8 +111,23 @@ function handleActions() {
   if (actions & ACTION_CONFIRM) audio.ensure();
   if (screen === SCREEN_TITLE && (actions & ACTION_CONFIRM)) {
     screen = SCREEN_OVERVIEW;
-    announce('Track overview. Harbour Loop, three laps, eight cars. Press Enter to start.');
+    announce('Track overview. Harbour Loop, three laps, eight cars. Press Enter to see the grid.');
+  } else if (screen === SCREEN_TITLE && (actions & ACTION_CODEX)) {
+    codexTab = 0;
+    screen = SCREEN_CODEX;
+    announce('Paddock codex. Teams and drivers, race queens, the circuit. Arrow keys switch tabs.');
+  } else if (screen === SCREEN_CODEX && (actions & ACTION_TAB_NEXT)) {
+    codexTab = (codexTab + 1) % CODEX_TABS.length;
+  } else if (screen === SCREEN_CODEX && (actions & ACTION_TAB_PREV)) {
+    codexTab = (codexTab + CODEX_TABS.length - 1) % CODEX_TABS.length;
+  } else if (screen === SCREEN_CODEX && (actions & (ACTION_CONFIRM | ACTION_PAUSE))) {
+    screen = SCREEN_TITLE;
+    announce('Neon Harbor GP. Press Enter or click to race.');
   } else if (screen === SCREEN_OVERVIEW && (actions & ACTION_CONFIRM)) {
+    resetGame(game);
+    screen = SCREEN_GRID;
+    announce('The grid. Eight cars, the Harbour Lights presenting. Press Enter for lights out.');
+  } else if (screen === SCREEN_GRID && (actions & ACTION_CONFIRM)) {
     startCountdown();
   } else if (screen === SCREEN_RACE && (actions & ACTION_PAUSE)) {
     screen = SCREEN_PAUSED;
@@ -170,6 +191,7 @@ function frame(now) {
     game,
     screen,
     nowMs: now,
+    codexTab,
     countdownText: screen === SCREEN_COUNTDOWN ? countdownLabel : '',
     countdownAgeMs,
     bannerText,
@@ -193,6 +215,7 @@ function runShot(name) {
       game,
       screen,
       nowMs: performance.now(),
+      codexTab,
       countdownText: '',
       countdownAgeMs: 0,
       bannerText: '',

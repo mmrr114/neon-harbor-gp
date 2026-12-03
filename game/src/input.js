@@ -5,6 +5,9 @@
 
 export const ACTION_CONFIRM = 1;
 export const ACTION_PAUSE = 2;
+export const ACTION_CODEX = 4;
+export const ACTION_TAB_NEXT = 8;
+export const ACTION_TAB_PREV = 16;
 
 const UP = new Set(['ArrowUp', 'KeyW']);
 const DOWN = new Set(['ArrowDown', 'KeyS']);
@@ -14,7 +17,10 @@ const HANDBRAKE = new Set(['Space']);
 const BOOST = new Set(['ShiftLeft', 'ShiftRight']);
 const CONFIRM = new Set(['Enter', 'NumpadEnter']);
 const PAUSE = new Set(['KeyP', 'Escape']);
-const GAME_KEYS = new Set([...UP, ...DOWN, ...LEFT, ...RIGHT, ...HANDBRAKE, ...BOOST, ...CONFIRM, ...PAUSE]);
+const CODEX = new Set(['KeyC']);
+const TAB_NEXT = new Set(['ArrowRight']);
+const TAB_PREV = new Set(['ArrowLeft']);
+const GAME_KEYS = new Set([...UP, ...DOWN, ...LEFT, ...RIGHT, ...HANDBRAKE, ...BOOST, ...CONFIRM, ...PAUSE, ...CODEX]);
 
 export function createInput(target) {
   const held = new Set();
@@ -27,6 +33,9 @@ export function createInput(target) {
     if (!event.repeat) {
       if (CONFIRM.has(event.code)) actions |= ACTION_CONFIRM;
       else if (PAUSE.has(event.code)) actions |= ACTION_PAUSE;
+      else if (CODEX.has(event.code)) actions |= ACTION_CODEX;
+      else if (TAB_NEXT.has(event.code)) actions |= ACTION_TAB_NEXT;
+      else if (TAB_PREV.has(event.code)) actions |= ACTION_TAB_PREV;
     }
   });
   window.addEventListener('keyup', (event) => {

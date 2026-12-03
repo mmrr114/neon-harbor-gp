@@ -14,6 +14,13 @@ distinct liveries. Drift through corners to fill your BOOST meter, spend it
 with Shift, watch the LAP counter, SPEED readout, race clock and lap times —
 and mind the wrong-way indicator.
 
+The race is the showcase night round of the **Neon Coast League** (Season 3):
+four teams — Aurora Works, Scarlet Union, Volt Forge and Nightforge — with
+eight named drivers, friendly rivalries and full bios in the paddock codex
+(press **C** on the title screen). The **Harbour Lights**, the event's official
+ceremony team of four race queens led by captain Aria Marlowe, present the
+grid, the flag and the podium — and their profiles are in the codex too.
+
 ## Play
 
 Serve `game/` with any static server and open it in a desktop browser:
@@ -35,8 +42,10 @@ all art drawn on canvas, all sound synthesised with WebAudio.
 - **Enter** — confirm / start
 
 Screens: title, pre-race track overview (the whole circuit with its name and
-best lap), countdown, race, pause, results with full standings and lap times.
-Staged screenshots: `?shot=start|play|end`.
+best lap), pre-race grid with the Harbour Lights, countdown, race, pause,
+podium results with full standings and lap times, and the paddock codex
+(teams & drivers, race queens, the circuit) on **C** from the title.
+Staged screenshots: `?shot=start|play|end|title`.
 
 ## Entry
 

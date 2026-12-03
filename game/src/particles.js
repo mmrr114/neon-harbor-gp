@@ -94,3 +94,13 @@ export function spawnOffTrackDust(particles, car) {
   const r = particles.random;
   particles.spawn(KIND_DUST, car.x + (r() - 0.5) * 20, car.y + (r() - 0.5) * 20, (r() - 0.5) * 50, (r() - 0.5) * 50, 4 + r() * 3, 0.5 + r() * 0.3);
 }
+
+/** Kerb sparks: a couple of bright flecks from the wheel riding the kerb. */
+export function spawnKerbSparks(particles, car, side) {
+  const r = particles.random;
+  const bx = car.x - Math.cos(car.angle) * 8 + -Math.sin(car.angle) * side * 10;
+  const by = car.y - Math.sin(car.angle) * 8 + Math.cos(car.angle) * side * 10;
+  for (let i = 0; i < 2; i += 1) {
+    particles.spawn(KIND_SPARK, bx, by, -car.vx * 0.1 + (r() - 0.5) * 160, -car.vy * 0.1 + (r() - 0.5) * 160, 2 + r() * 2, 0.18 + r() * 0.14);
+  }
+}
