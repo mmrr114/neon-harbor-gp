@@ -27,6 +27,16 @@ export const CHASE_CAM_HEIGHT = 96;
 /** Screen centre x for the chase view (the 960x540 canvas). */
 export const CHASE_CENTER_X = 480;
 
+/**
+ * The chase camera's focal length at this speed: the view widens subtly as the
+ * car goes faster (and a touch more under boost), so speed reads on screen.
+ * `speedRatio` is 0..1 (dashboardValues' speedRatio); returns the focal in px.
+ */
+export function chaseFocalFor(speedRatio, boosting = false) {
+  const r = Math.min(1, Math.max(0, speedRatio));
+  return CHASE_FOCAL * (1 + 0.13 * r + (boosting ? 0.05 : 0));
+}
+
 /** Flip the camera view; the race underneath is untouched — only the rendering changes. */
 export function toggleView(game) {
   game.view = game.view === VIEW_CHASE ? VIEW_TOP : VIEW_CHASE;
@@ -63,11 +73,11 @@ export function projectChase(player, wx, wy, focal = CHASE_FOCAL, horizon = CHAS
  * `halfW` is the road half-width in screen px at each end; `curv` the centreline
  * curvature there (the renderer kerbs the strip harder in corners).
  */
-export function chaseStrip(track, player, d, step = CHASE_STEP) {
+export function chaseStrip(track, player, d, step = CHASE_STEP, focal = CHASE_FOCAL) {
   const p0 = pointAt(track, player.progress + d);
   const p1 = pointAt(track, player.progress + d + step);
-  const a = projectChase(player, p0.x, p0.y);
-  const b = projectChase(player, p1.x, p1.y);
+  const a = projectChase(player, p0.x, p0.y, focal);
+  const b = projectChase(player, p1.x, p1.y, focal);
   if (!a || !b) return null;
   const halfW0 = (TRACK_WIDTH / 2) * a.scale;
   const halfW1 = (TRACK_WIDTH / 2) * b.scale;
@@ -80,10 +90,10 @@ export function chaseStrip(track, player, d, step = CHASE_STEP) {
 }
 
 /** Every road strip from the player's nose to the draw distance, near to far. */
-export function chaseStrips(track, player, drawDist = CHASE_DRAW_DIST, step = CHASE_STEP) {
+export function chaseStrips(track, player, drawDist = CHASE_DRAW_DIST, step = CHASE_STEP, focal = CHASE_FOCAL) {
   const strips = [];
   for (let d = step; d <= drawDist; d += step) {
-    const strip = chaseStrip(track, player, d, step);
+    const strip = chaseStrip(track, player, d, step, focal);
     if (!strip) break;
     strips.push(strip);
   }
@@ -91,7 +101,7 @@ export function chaseStrips(track, player, drawDist = CHASE_DRAW_DIST, step = CH
 }
 
 /** Rival cars ahead of the player within the draw distance, far to near (painter's order). */
-export function chaseCarsAhead(game, maxDist = CHASE_DRAW_DIST) {
+export function chaseCarsAhead(game, maxDist = CHASE_DRAW_DIST, focal = CHASE_FOCAL) {
   const player = game.player;
   const L = game.track.totalLength;
   const list = [];
@@ -99,7 +109,7 @@ export function chaseCarsAhead(game, maxDist = CHASE_DRAW_DIST) {
     if (car === player) continue;
     const gap = wrappedDelta(player.progress, car.progress, L);
     if (gap <= 0 || gap > maxDist) continue;
-    const proj = projectChase(player, car.x, car.y);
+    const proj = projectChase(player, car.x, car.y, focal);
     if (!proj) continue;
     list.push({ car, gap, proj });
   }
@@ -109,7 +119,7 @@ export function chaseCarsAhead(game, maxDist = CHASE_DRAW_DIST) {
 }
 
 /** Item boxes ahead of the player within the draw distance, far to near. */
-export function chaseBoxesAhead(game, maxDist = CHASE_DRAW_DIST) {
+export function chaseBoxesAhead(game, maxDist = CHASE_DRAW_DIST, focal = CHASE_FOCAL) {
   const player = game.player;
   const L = game.track.totalLength;
   const list = [];
@@ -117,7 +127,7 @@ export function chaseBoxesAhead(game, maxDist = CHASE_DRAW_DIST) {
     if (!box.active) continue;
     const gap = wrappedDelta(player.progress, box.dist, L);
     if (gap <= 0 || gap > maxDist) continue;
-    const proj = projectChase(player, box.x, box.y);
+    const proj = projectChase(player, box.x, box.y, focal);
     if (!proj) continue;
     list.push({ box, gap, proj });
   }
@@ -126,7 +136,7 @@ export function chaseBoxesAhead(game, maxDist = CHASE_DRAW_DIST) {
 }
 
 /** Oil slicks ahead of the player within the draw distance, far to near. */
-export function chaseSlicksAhead(game, maxDist = CHASE_DRAW_DIST) {
+export function chaseSlicksAhead(game, maxDist = CHASE_DRAW_DIST, focal = CHASE_FOCAL) {
   const player = game.player;
   const L = game.track.totalLength;
   const list = [];
@@ -135,7 +145,7 @@ export function chaseSlicksAhead(game, maxDist = CHASE_DRAW_DIST) {
     // never needs a nearest-sample search.
     const gap = wrappedDelta(player.progress, slick.dist ?? 0, L);
     if (gap <= 0 || gap > maxDist) continue;
-    const proj = projectChase(player, slick.x, slick.y);
+    const proj = projectChase(player, slick.x, slick.y, focal);
     if (!proj) continue;
     list.push({ slick, gap, proj });
   }

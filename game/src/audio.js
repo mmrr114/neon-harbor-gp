@@ -10,6 +10,9 @@ export function createAudio() {
   let skidSource = null;
   let skidGain = null;
   let skidFilter = null;
+  // The noise buffer, kept so one-shot bursts (thuds, scrapes, whooshes) can
+  // reuse it instead of allocating a fresh buffer per impact.
+  let noiseBuffer = null;
 
   function ensure() {
     if (ctx) {
@@ -35,8 +38,8 @@ export function createAudio() {
       const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
       const data = buffer.getChannelData(0);
       for (let i = 0; i < len; i += 1) data[i] = Math.random() * 2 - 1;
+      noiseBuffer = buffer;
       skidSource = ctx.createBufferSource();
-      skidSource.buffer = buffer;
       skidSource.loop = true;
       skidFilter = ctx.createBiquadFilter();
       skidFilter.type = 'bandpass';
@@ -99,6 +102,42 @@ export function createAudio() {
     },
     countBeep(final) {
       beep(final ? 880 : 440, final ? 0.5 : 0.16, 'square', 0.12);
+    },
+    /** A filtered noise burst: the one-shot raw material for impacts. */
+    noiseBurst(dur, filterType, freq, gainValue, sweepTo) {
+      if (!ensure() || !noiseBuffer) return;
+      try {
+        const t = ctx.currentTime;
+        const src = ctx.createBufferSource();
+        src.buffer = noiseBuffer;
+        src.loop = true;
+        const f = ctx.createBiquadFilter();
+        f.type = filterType;
+        f.frequency.setValueAtTime(freq, t);
+        if (sweepTo) f.frequency.exponentialRampToValueAtTime(sweepTo, t + dur);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(gainValue, t + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+        src.connect(f).connect(g).connect(ctx.destination);
+        src.start(t);
+        src.stop(t + dur + 0.05);
+      } catch {
+        // Audio is decoration; never let it break the frame.
+      }
+    },
+    /** A car-to-car hit: a low thump plus a crunch, scaled by `force` 0..1. */
+    thud(force = 0.5) {
+      beep(72, 0.16, 'sine', 0.20 + 0.18 * force);
+      this.noiseBurst(0.16, 'lowpass', 320, 0.10 + 0.16 * force);
+    },
+    /** Side rubbing: a short bandpass hiss. */
+    scrape() {
+      this.noiseBurst(0.28, 'bandpass', 1400, 0.07);
+    },
+    /** A near miss at speed: a soft rising whoosh. */
+    whoosh() {
+      this.noiseBurst(0.3, 'bandpass', 500, 0.09, 2400);
     },
     fanfare() {
       beep(523, 0.18, 'triangle', 0.14, 0);

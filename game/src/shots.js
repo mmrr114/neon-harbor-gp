@@ -3,13 +3,15 @@
 // autopilot brain the rivals use, so the frame is what a short game really looks like
 // and the same seed always gives the same frame.
 //
-// v6 staging:
-//   start — the cover: the TRACK SELECT — three venue cards with zone-coloured
-//           circuit maps, landmark labels and venue accent glows.
-//   play  — CHASE VIEW mid-race on HARBOUR LOOP with Riko Tachibana's LIVE
-//           commentary panel showing (excited expression) and the dashboard.
-//   end   — TOP-DOWN on VOLT DISTRICT, eight seconds in — the richer street
-//           scenery (shopfronts, traffic lights, rail line, fountain) and the crowd.
+// v7 staging:
+//   start — the cover: CHASE VIEW clash moment — Sera pulls alongside the player
+//           and they trade paint: sparks, a CLASH chip, Riko's LIVE panel reacting
+//           (surprised), the dashboard full.
+//   play  — TOP-DOWN multi-car battle into a corner — the player, Sera and Odette
+//           side by side at the hairpin, CLASH and NEAR MISS popups visible, the
+//           crowd alive.
+//   end   — the TRACK SELECT — three venue cards with zone-coloured circuit maps,
+//           landmark labels and venue accent glows.
 //   title — the pre-race GRID with Riko's broadcast intro panel beside the queens.
 //
 // ?venue=X&view=Y override the staged venue and camera (headless verification of
@@ -22,6 +24,8 @@ import { stageCommentary } from './commentary.js';
 import { flavorEvent } from './venues.js';
 import { RACE_EVENTS } from './world.js';
 import { SCREEN_GRID, SCREEN_RACE, SCREEN_TRACKS } from './render.js';
+import { spawnCollisionSparks } from './particles.js';
+import { pointAt } from './track.js';
 
 const PLAY_RACE_SECONDS = 8;
 
@@ -32,6 +36,19 @@ function simulate(game, seconds) {
     stepGame(game, autopilotInput(game, 0), STEP);
     if (game.race.over) break;
   }
+}
+
+/** Park a car at `dist` px along the lap at `lateral`, facing the driving direction. */
+function placeStagedCar(game, car, dist, lateral, speed) {
+  const p = pointAt(game.track, dist);
+  car.x = p.x + p.nx * lateral;
+  car.y = p.y + p.ny * lateral;
+  car.angle = p.angle;
+  car.vx = Math.cos(p.angle) * speed;
+  car.vy = Math.sin(p.angle) * speed;
+  car.nearestIndex = p.index;
+  car.progress = dist;
+  car.totalDist = dist;
 }
 
 /**
@@ -48,29 +65,65 @@ export function stageShot(name, game, opts = {}) {
     // with the venue and race-variable call.
     return { screen: SCREEN_GRID, bestMs: 0 };
   }
-  if (name === 'start') {
+  if (name === 'end') {
     // The cover: the track select — three venue cards with zone-coloured circuit
     // maps, landmark labels and venue accent glows; Sunset Quay selected.
     return { screen: SCREEN_TRACKS, trackSelectIndex: 1, bestMs: 0 };
   }
-  if (name === 'end') {
-    // Top-down race action on VOLT DISTRICT, eight seconds in — shopfronts,
-    // traffic lights, the rail line, the plaza fountain and the cheering crowd.
-    // The staged race runs clear so the neon street scene reads.
-    if (!opts.venue) setVenue(game, 'volt');
+  if (name === 'start') {
+    // The cover: a chase-view clash moment on HARBOUR LOOP. Eight seconds of
+    // racing, then Sera pulls alongside the player and they trade paint: sparks
+    // at the contact point, a CLASH chip, Riko's LIVE panel reacting (surprised
+    // face) and the dashboard full. The staged race runs clear so the panel and
+    // the dashboard read.
     game.event = flavorEvent(game.venue, { ...RACE_EVENTS.clear, type: 'clear', rainFromLapsDone: 1, gustPhase: 0 });
     simulate(game, PLAY_RACE_SECONDS);
-    return { screen: SCREEN_RACE, bestMs: 0, view: opts.view || 'top' };
+    const player = game.player;
+    const sera = game.cars[4];
+    // Sera alongside and just ahead, close enough to read as contact in the
+    // chase view: her rear wing fills the frame ahead of the player's nose.
+    placeStagedCar(game, sera, player.progress + 180, -30, 520);
+    placeStagedCar(game, player, player.progress, 0, 520);
+    sera.wear = 2;
+    player.wear = 1;
+    spawnCollisionSparks(game.particles, (player.x + sera.x) / 2, (player.y + sera.y) / 2, 0, -1, 320);
+    game.rituals.clash = {
+      text: 'CLASH — REN × SERA',
+      untilMs: game.race.clockMs + 6000,
+      anchor: 4,
+      playerInvolved: true,
+    };
+    game.cutins = createCutins();
+    stageCommentary(game, 'clash');
+    game.fx.shake = 0.45;
+    return { screen: SCREEN_RACE, bestMs: 0, view: 'chase' };
   }
-  // play: eight seconds of racing from the grid on HARBOUR LOOP in the CHASE VIEW,
-  // with Riko's LIVE commentary panel staged (an overtake call, excited face) and
-  // the dashboard along the bottom. The staged race runs clear so the panel and
-  // the dashboard read. The simulation itself can fire cut-ins (a skill, an item,
-  // a spin), so they are cleared before the staged commentary — otherwise a
-  // cut-in would queue over the panel's moment.
+  // play: a top-down multi-car battle into the first hairpin — the player, Sera
+  // and Odette side by side through the corner, CLASH and NEAR MISS popups
+  // visible, the crowd alive at the hairpin stands. The staged race runs clear
+  // so the scene reads. The simulation itself can fire cut-ins (a skill, an
+  // item, a spin), so they are cleared before the staged commentary — otherwise
+  // a cut-in would queue over the panel's moment.
   game.event = flavorEvent(game.venue, { ...RACE_EVENTS.clear, type: 'clear', rainFromLapsDone: 1, gustPhase: 0 });
   simulate(game, PLAY_RACE_SECONDS);
+  const corner = game.venue.corners.find((c) => c.frac > 0.15) || game.venue.corners[1];
+  const cornerDist = game.track.totalLength * corner.frac;
+  placeStagedCar(game, game.player, cornerDist - 30, -30, 380);
+  placeStagedCar(game, game.cars[4], cornerDist + 10, 5, 380);
+  placeStagedCar(game, game.cars[6], cornerDist - 50, 32, 380);
+  game.player.wear = 1;
+  game.cars[4].wear = 2;
+  game.cars[6].wear = 1;
+  spawnCollisionSparks(game.particles,
+    (game.player.x + game.cars[4].x) / 2, (game.player.y + game.cars[4].y) / 2, 0, -1, 320);
+  game.rituals.clash = {
+    text: 'CLASH — REN × SERA',
+    untilMs: game.race.clockMs + 6000,
+    anchor: 4,
+    playerInvolved: true,
+  };
+  game.rituals.nearMiss = { text: 'NEAR MISS +10 ×2', untilMs: game.race.clockMs + 6000 };
   game.cutins = createCutins();
-  stageCommentary(game, 'overtake');
-  return { screen: SCREEN_RACE, bestMs: 0, view: opts.view || 'chase' };
+  stageCommentary(game, 'clash');
+  return { screen: SCREEN_RACE, bestMs: 0, view: opts.view || 'top' };
 }

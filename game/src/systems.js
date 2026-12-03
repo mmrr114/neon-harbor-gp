@@ -275,6 +275,8 @@ export function updateSystems(game, dt) {
     if (car.itemBoostTimer > 0) car.itemBoostTimer = Math.max(0, car.itemBoostTimer - dt);
     if (car.magnetTimer > 0) car.magnetTimer = Math.max(0, car.magnetTimer - dt);
     if (car.flareTimer > 0) car.flareTimer = Math.max(0, car.flareTimer - dt);
+    // A defensive block's telegraphed indicator runs out with the block itself.
+    if (car.blockTimer > 0) car.blockTimer = Math.max(0, car.blockTimer - dt);
   }
 
   // Item boxes: respawn on the clock; a car through an active box with an empty

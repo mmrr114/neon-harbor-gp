@@ -15,7 +15,7 @@ import { drawCommentatorPortrait, drawDirectorPortrait, drawDriverPortrait, draw
 import { activeCommentary } from './commentary.js';
 import { beamAngle, gullPositions, trafficLightColor, trafficLightState, trainPhase } from './scenery.js';
 import { rainActive, windGust } from './systems.js';
-import { CHASE_CENTER_X, CHASE_DRAW_DIST, CHASE_HORIZON, VIEW_CHASE, chaseBoxesAhead, chaseCarsAhead, chaseObjects, chaseSlicksAhead, chaseStrips, dashboardValues, projectChase } from './chase.js';
+import { CHASE_CENTER_X, CHASE_DRAW_DIST, CHASE_FOCAL, CHASE_HORIZON, CHASE_STEP, VIEW_CHASE, chaseBoxesAhead, chaseCarsAhead, chaseFocalFor, chaseObjects, chaseSlicksAhead, chaseStrips, dashboardValues, projectChase } from './chase.js';
 import { activeCutin, cutinSlideIn } from './cutins.js';
 import { waveOffset } from './crowd.js';
 import { formatSectorDelta, startLightsFor } from './rituals.js';
@@ -1418,12 +1418,13 @@ export function createRenderer(canvas, game, rng) {
     { nose: 16, wing: 22, stripe: 'single' },
   ];
 
-  function drawCar(x, y, angle, scale, livery, boosting, braking) {
+  function drawCar(x, y, angle, scale, livery, boosting, braking, car = null, tilt = 0) {
     const style = BODY_STYLES[Math.max(0, LIVERIES.indexOf(livery)) % 4];
     const nose = style.nose;
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
+    if (tilt) ctx.rotate(tilt);
     ctx.scale(scale, scale);
     ctx.fillStyle = 'rgba(0,0,0,0.35)';
     ctx.beginPath();
@@ -1532,6 +1533,27 @@ export function createRenderer(canvas, game, rng) {
       ctx.moveTo(-16, 0);
       ctx.lineTo(nose - 3, 0);
       ctx.stroke();
+    }
+    // Visible wear: light scratch marks from notable hits, in fixed spots per
+    // car (a hash of the livery index), so the damage reads as earned, not random.
+    if (car && car.wear > 0) {
+      const idx = Math.max(0, LIVERIES.indexOf(livery));
+      ctx.strokeStyle = 'rgba(20, 22, 28, 0.55)';
+      ctx.lineWidth = 1.2;
+      const n = Math.min(3, car.wear);
+      for (let k = 0; k < n; k += 1) {
+        const sx = -13 + ((idx * 11 + k * 7) % 22);
+        const sy = k % 2 === 0 ? -6 : 5;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + 6 + ((idx + k * 3) % 5), sy + (k % 2 === 0 ? 2 : -2));
+        ctx.stroke();
+      }
+      // A dent reads as a dark nick on the body edge.
+      ctx.fillStyle = 'rgba(20, 22, 28, 0.5)';
+      ctx.beginPath();
+      ctx.arc(10 - ((idx * 5) % 8), 8.5, 1.6, 0, Math.PI * 2);
+      ctx.fill();
     }
     // Cockpit and windshield.
     ctx.fillStyle = '#16202e';
@@ -1792,6 +1814,12 @@ export function createRenderer(canvas, game, rng) {
   function drawRaceScene(game, zoom, camX, camY, nowMs = 0, lights = null) {
     // No billboards here: the race HUD sits over the world, and a billboard would
     // drift under a HUD panel or the minimap as the camera follows the cars.
+    // A clash shakes the camera: a brief, capped offset that decays with the shake.
+    const sh = game.fx ? game.fx.shake : 0;
+    if (sh > 0) {
+      camX += Math.sin(nowMs / 13) * sh * 7;
+      camY += Math.cos(nowMs / 17) * sh * 7;
+    }
     const st = staticsFor();
     const samples = st.track.samples;
     ctx.setTransform(zoom, 0, 0, zoom, VIEW.width / 2 - camX * zoom, VIEW.height / 2 - camY * zoom);
@@ -1866,7 +1894,29 @@ export function createRenderer(canvas, game, rng) {
     game.particles.draw(ctx);
     const ordered = [...game.cars].sort((a, b) => (a === game.player ? 1 : 0) - (b === game.player ? 1 : 0));
     for (const car of ordered) {
-      drawCar(car.x, car.y, car.angle, 1, LIVERIES[car.liveryIndex], car.boosting, car.braking);
+      // Body roll under lateral load, plus a wobble while a contact slide runs out.
+      const tilt = (car.roll || 0) * 0.6 + (car.slideTimer > 0 ? Math.sin(nowMs / 40) * 0.12 * car.slideTimer * 2 : 0);
+      drawCar(car.x, car.y, car.angle, 1, LIVERIES[car.liveryIndex], car.boosting, car.braking, car, tilt);
+      // A defensive block is telegraphed: a gold chevron over the car while it holds.
+      if (car.blockTimer > 0) {
+        ctx.save();
+        ctx.translate(car.x, car.y - 30);
+        ctx.fillStyle = PALETTE.gold;
+        ctx.beginPath();
+        ctx.moveTo(-7, -4);
+        ctx.lineTo(0, 3);
+        ctx.lineTo(7, -4);
+        ctx.lineTo(7, 0);
+        ctx.lineTo(0, 7);
+        ctx.lineTo(-7, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.font = '800 10px ' + FONT;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('BLOCK', 0, -11);
+        ctx.restore();
+      }
       // A shield (Aegis or Iron Curtain) reads as a gold ring around the car.
       if (car.shield) {
         ctx.strokeStyle = 'rgba(242, 201, 76, 0.75)';
@@ -1933,6 +1983,20 @@ export function createRenderer(canvas, game, rng) {
       text(ctx, r.drift.popupText, cx, y, '800 15px ' + FONT, PALETTE.cyan, 'center');
       y += lineGap;
     }
+    // Contact chips: a clash callout, a near-miss popup with its combo, and the
+    // RIVAL flag while a named rival is immediately ahead or behind the player.
+    if (r.clash && r.clash.untilMs > clock) {
+      text(ctx, r.clash.text, cx, y, '800 15px ' + FONT, '#ff5a3c', 'center');
+      y += lineGap;
+    }
+    if (r.nearMiss && r.nearMiss.untilMs > clock) {
+      text(ctx, r.nearMiss.text, cx, y, '800 15px ' + FONT, PALETTE.cyan, 'center');
+      y += lineGap;
+    }
+    if (r.rival && r.rival.untilMs > clock) {
+      text(ctx, `RIVAL — ${r.rival.short} ${r.rival.dir}`, cx, y, '800 15px ' + FONT, '#ff2e88', 'center');
+      y += lineGap;
+    }
     if (r.sectors.lastSplit && r.sectors.lastSplit.untilMs > clock) {
       const split = r.sectors.lastSplit;
       const delta = split.hasBest ? `  ${formatSectorDelta(split.deltaMs)}` : '';
@@ -1977,7 +2041,7 @@ export function createRenderer(canvas, game, rng) {
   /** A rear-view car sprite for the chase view: rear wing, taillight bar, number
    * plate, exhausts and wheels, drawn at (x, y) = the ground centre under the car.
    * `scale` is the perspective scale; the player's car uses ~2.1, a rival ahead far less. */
-  function drawRearCar(x, y, scale, livery, boosting, braking, tilt = 0) {
+  function drawRearCar(x, y, scale, livery, boosting, braking, tilt = 0, wear = 0) {
     const w = 46 * scale;
     const h = 30 * scale;
     ctx.save();
@@ -2055,6 +2119,21 @@ export function createRenderer(canvas, game, rng) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(livery.number, 0, -h + 22.5 * scale);
+    // Visible wear: scratch marks across the rear wing from notable hits.
+    if (wear > 0) {
+      const idx = Math.max(0, LIVERIES.indexOf(livery));
+      ctx.strokeStyle = 'rgba(20, 22, 28, 0.6)';
+      ctx.lineWidth = Math.max(1, 1.2 * scale);
+      const n = Math.min(3, wear);
+      for (let k = 0; k < n; k += 1) {
+        const sx = -w * 0.3 + ((idx * 7 + k * 11) % 12) * scale;
+        const sy = -h + (8 + k * 6) * scale;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + 9 * scale, sy + 2 * scale);
+        ctx.stroke();
+      }
+    }
     // Exhausts.
     ctx.fillStyle = '#3a3f4a';
     ctx.beginPath();
@@ -2552,6 +2631,9 @@ export function createRenderer(canvas, game, rng) {
     const track = game.track;
     const st = staticsFor();
     const venue = game.venue;
+    // The focal length widens with speed (and a touch more under boost), so the
+    // road opens up as the car goes faster — the chase view's FOV kick.
+    const focal = chaseFocalFor(dash.speedRatio, player.boosting);
     // Sky: the venue's gradient, stars, its skyline and neon signs — and the low
     // sun at Sunset Quay.
     const sky = ctx.createLinearGradient(0, 0, 0, CHASE_HORIZON + 70);
@@ -2597,9 +2679,14 @@ export function createRenderer(canvas, game, rng) {
     // Ground below the horizon.
     ctx.fillStyle = venue.palette.ground || '#1d2230';
     ctx.fillRect(0, CHASE_HORIZON, VIEW.width, VIEW.height - CHASE_HORIZON);
+    // A clash shakes the world, not the cockpit: the road, the roadside and the
+    // rivals all jump a few px while the dashboard stays put.
+    const chaseShake = game.fx ? game.fx.shake : 0;
+    ctx.save();
+    if (chaseShake > 0) ctx.translate(Math.sin(nowMs / 13) * chaseShake * 6, Math.cos(nowMs / 17) * chaseShake * 6);
     // Road strips, far to near (painter's order). The venue's asphalt, lightened
     // for the chase camera, so the sunset road reads warm against its ground.
-    const strips = chaseStrips(track, player);
+    const strips = chaseStrips(track, player, CHASE_DRAW_DIST, CHASE_STEP, focal);
     const roadA = shade(venue.palette.asphalt, 1.25);
     const roadB = shade(venue.palette.asphalt, 1.55);
     for (let i = strips.length - 1; i >= 0; i -= 1) {
@@ -2648,14 +2735,14 @@ export function createRenderer(canvas, game, rng) {
       const gap = (((o.dist - player.progress) % L) + L) % L;
       if (gap <= 0 || gap > CHASE_DRAW_DIST) continue;
       const p = pointAt(track, o.dist);
-      const proj = projectChase(player, p.x + p.nx * o.lateral, p.y + p.ny * o.lateral);
+      const proj = projectChase(player, p.x + p.nx * o.lateral, p.y + p.ny * o.lateral, focal);
       if (!proj) continue;
       objs.push({ ...o, gap, proj });
     }
     objs.sort((a, b) => b.gap - a.gap);
     for (const o of objs) drawChaseObject(o, nowMs, lights);
     // Item boxes and oil slicks ahead.
-    for (const { proj } of chaseBoxesAhead(game)) {
+    for (const { proj } of chaseBoxesAhead(game, CHASE_DRAW_DIST, focal)) {
       const s = Math.max(0.1, proj.scale);
       ctx.save();
       ctx.translate(proj.sx, proj.sy - 10 * s);
@@ -2674,7 +2761,7 @@ export function createRenderer(canvas, game, rng) {
       ctx.fillText('?', 0, 1);
       ctx.restore();
     }
-    for (const { proj } of chaseSlicksAhead(game)) {
+    for (const { proj } of chaseSlicksAhead(game, CHASE_DRAW_DIST, focal)) {
       const s = Math.max(0.1, proj.scale);
       ctx.fillStyle = 'rgba(12, 10, 16, 0.92)';
       ctx.beginPath();
@@ -2684,9 +2771,60 @@ export function createRenderer(canvas, game, rng) {
       ctx.lineWidth = Math.max(1, 1.5 * s);
       ctx.stroke();
     }
-    // Rival cars ahead, far to near, as rear-view sprites.
-    for (const { car, proj } of chaseCarsAhead(game)) {
-      drawRearCar(proj.sx, proj.sy, Math.max(0.12, proj.scale * 0.55), LIVERIES[car.liveryIndex], car.boosting, car.braking);
+    // Rival cars ahead, far to near, as rear-view sprites — leaning with their
+    // body roll, and carrying their wear from the race so far.
+    const carsAhead = chaseCarsAhead(game, CHASE_DRAW_DIST, focal);
+    for (const { car, proj } of carsAhead) {
+      drawRearCar(proj.sx, proj.sy, Math.max(0.12, proj.scale * 0.55), LIVERIES[car.liveryIndex], car.boosting, car.braking, (car.roll || 0) * 0.8, car.wear || 0);
+    }
+    // Speed sensation: edge streaks at high speed and under boost — short lines
+    // near the frame's left and right edges, jumping on a 60 ms tick so they read
+    // as motion, not as a static overlay.
+    if (dash.speedRatio > 0.7 || player.boosting) {
+      const tick = Math.floor(nowMs / 60);
+      const strength = player.boosting ? 1 : (dash.speedRatio - 0.7) / 0.3;
+      const count = player.boosting ? 16 : 10;
+      ctx.strokeStyle = '#ffffff';
+      for (let i = 0; i < count; i += 1) {
+        const seed = (i * 127.1 + tick * 311.7) % 100;
+        const left = i % 2 === 0;
+        const x = left ? 8 + (seed % 60) : VIEW.width - 8 - (seed % 60);
+        const y = 200 + ((i * 53 + tick * 29) % 200);
+        const len = 30 + (seed % 50) * strength;
+        ctx.globalAlpha = 0.08 + 0.16 * strength;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + (left ? -14 : 14) * strength, y + len);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+    // A live clash reads in the chase view too: a spark burst at the car the
+    // clash chip is anchored on — or just above the player's car when he is in it
+    // and the rival is out of frame.
+    const clash = game.rituals.clash;
+    if (clash && clash.untilMs > game.race.clockMs) {
+      let bx = CHASE_CENTER_X;
+      let by = 396;
+      const anchor = carsAhead.find(({ car }) => car.liveryIndex === clash.anchor);
+      if (anchor) {
+        bx = anchor.proj.sx;
+        by = anchor.proj.sy - 8 * anchor.proj.scale;
+      }
+      const burstTick = (nowMs / 90) % 1;
+      for (let k = 0; k < 10; k += 1) {
+        const a = k * 0.628 + burstTick * 0.5;
+        const len = 12 + ((k * 37) % 16);
+        ctx.strokeStyle = k % 2 === 0 ? '#ffe14d' : '#ffffff';
+        ctx.globalAlpha = 0.9;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx + Math.cos(a) * len, by + Math.sin(a) * len);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
     }
     // Weather in perspective: rain streaks converging on the vanishing point, or
     // sideways streaks when a quay-wind gust blows.
@@ -2714,12 +2852,15 @@ export function createRenderer(canvas, game, rng) {
         ctx.stroke();
       }
     }
+    // The shake transform ends here: the ritual chips, the dashboard and the
+    // player's car are cockpit-stable, never shaken.
+    ctx.restore();
     // The ritual chips sit at the top of the chase view, clear of the player's car
     // and the dashboard, then the dashboard along the bottom, then the player's car
     // large at the bottom centre, in front of it.
     drawRitualChips(game, VIEW.width / 2, 26, 18);
     drawDashboard(game, dash);
-    drawRearCar(CHASE_CENTER_X, 430, 2.1, LIVERIES[0], player.boosting, player.braking, player.drifting ? 0.08 : 0);
+    drawRearCar(CHASE_CENTER_X, 430, 2.1, LIVERIES[0], player.boosting, player.braking, (player.drifting ? 0.08 : 0) + (player.roll || 0) * 0.8, player.wear || 0);
   }
 
   /** The racing dashboard: speedometer dial with needle, boost gauge, gear/RPM,

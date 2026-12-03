@@ -80,6 +80,26 @@ export function updateCrowd(game, dt, onOvertake) {
   if (home) {
     const d = Math.hypot(player.x - home.x, player.y - home.y);
     if (d < FAN_REACT_DIST) home.roar = 1;
-    else if (home.roar) home.roar = Math.max(0, home.roar - dt / EXCITEMENT_DECAY);
+  }
+  // Every grandstand's roar decays back to calm once the moment has passed.
+  for (const g of crowd.grandstands) {
+    if (g.roar) g.roar = Math.max(0, g.roar - dt / EXCITEMENT_DECAY);
+  }
+}
+
+/**
+ * A big clash near the stands: the crowd gasps — every fan group and grandstand
+ * within earshot bursts into waving (the roar reads as glow sticks in both views).
+ * Confetti comes later, when the player recovers a place out of the incident
+ * (updateCrowd's overtake burst).
+ */
+export function crowdClash(game, x, y) {
+  const crowd = game.crowd;
+  if (!crowd) return;
+  for (const group of crowd.fans) {
+    if (Math.hypot(x - group.x, y - group.y) < 600) group.excitement = 1;
+  }
+  for (const g of crowd.grandstands) {
+    if (Math.hypot(x - g.x, y - g.y) < 700) g.roar = 1;
   }
 }

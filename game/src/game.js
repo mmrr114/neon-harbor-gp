@@ -15,6 +15,7 @@ import { DEFAULT_VENUE_ID, bestLapKeyFor, bestSectorsKeyFor, flavorEvent, venueB
 import { createRituals, recordLapSectors, updateDrift, updateOvertake, updateSectors } from './rituals.js';
 import { createCrowd, updateCrowd } from './crowd.js';
 import { createCommentary, noteCommentary } from './commentary.js';
+import { createContactState, updateContacts, updateRivalChip } from './contact.js';
 
 /** A fresh game on a venue: the track, cars, race state, crowd and rituals. */
 export function createGame(seed, venueId = DEFAULT_VENUE_ID) {
@@ -58,6 +59,10 @@ export function createGame(seed, venueId = DEFAULT_VENUE_ID) {
     rituals: createRituals(),
     // Live commentary: Riko Tachibana calls the race from the booth (see commentary.js).
     commentary: createCommentary(),
+    // Car-to-car contact (see contact.js): collision state and the frame effects
+    // it drives — screen shake, hit-stop and the impact sounds main.js plays.
+    contact: createContactState(),
+    fx: { shake: 0, hitStop: 0, audio: [] },
     camera: { x: 1300, y: 900, zoom: 0.85 },
   };
   game.event = flavorEvent(venue, chooseEvent(rng));
@@ -122,7 +127,7 @@ export function saveBestSectors(sectors, venueId = DEFAULT_VENUE_ID) {
 
 /** The autopilot input for `carIndex` (0 = the player, used by staged shots). */
 export function autopilotInput(game, carIndex) {
-  return driveAI(game.drivers[carIndex], game.track, game.player.totalDist);
+  return driveAI(game.drivers[carIndex], game.track, game.player.totalDist, game);
 }
 
 /**
@@ -140,13 +145,17 @@ export function stepGame(game, playerInput, dt) {
   for (let i = 0; i < cars.length; i += 1) {
     const car = cars[i];
     if (car.finished) continue;
-    let input = i === 0 ? playerInput : driveAI(game.drivers[i], track, game.player.totalDist);
+    // The swept-circle contact test reads the previous position, so it is saved
+    // before the physics step moves the car.
+    car.px = car.x;
+    car.py = car.y;
+    let input = i === 0 ? playerInput : driveAI(game.drivers[i], track, game.player.totalDist, game);
     // A held boost canister forces the boost; a decoy flare lifts the car off.
     if (car.itemBoostTimer > 0) input = { ...input, boost: true };
     if (car.flareTimer > 0) input = { throttle: false, brake: true, steer: 0, handbrake: false, boost: false };
     const mods = computeMods(game, car);
     const fx = stepCar(car, input, dt, track, mods);
-    if (fx.drifting && car.speedKmh > 60) spawnDriftSmoke(particles, car);
+    if (fx.drifting && car.speedKmh > 60) spawnDriftSmoke(particles, car, car.speedKmh > 240 || car.slideTimer > 0);
     if (fx.boosting) spawnBoostFlame(particles, car);
     if (fx.offTrack && car.speedKmh > 60) spawnOffTrackDust(particles, car);
     // Riding the kerb at speed throws sparks from the loaded wheel.
@@ -157,11 +166,16 @@ export function stepGame(game, playerInput, dt) {
     // The player's drift score: points bank when the drift ends.
     if (i === 0) updateDrift(game.rituals, fx.drifting, car.speedKmh, dt, race.clockMs);
   }
+  // Car-to-car contact: collision resolution, shoulder bumps and near misses,
+  // with their sparks, shake, sound queue, chips and commentary.
+  updateContacts(game, dt);
   updateSystems(game, dt);
   const lapsBefore = player.lapTimesMs.length;
   const storedBestBefore = game.bestLapMs;
   updateRace(race, dt);
   computePositions(race);
+  // A named rival immediately ahead of or behind the player reads as a RIVAL chip.
+  updateRivalChip(game);
   // Lights out: the first step of a live race is Riko's start call.
   if (race.started && !game.commentary.started) {
     game.commentary.started = true;
@@ -200,6 +214,8 @@ export function stepGame(game, playerInput, dt) {
     }
   }
   updateCrowd(game, dt, !!overtook);
+  // The shake from a clash decays back to a steady frame.
+  game.fx.shake = Math.max(0, game.fx.shake - dt * 2.0);
   particles.update(dt);
 }
 
@@ -211,6 +227,10 @@ export function resetGame(game) {
   game.cutins = createCutins();
   game.rituals = createRituals();
   game.commentary = createCommentary();
+  game.contact = createContactState();
+  game.fx.shake = 0;
+  game.fx.hitStop = 0;
+  game.fx.audio.length = 0;
   for (const car of game.cars) {
     car.skillCd = 0;
     car.skillActive = 0;
@@ -220,6 +240,13 @@ export function resetGame(game) {
     car.itemBoostTimer = 0;
     car.magnetTimer = 0;
     car.flareTimer = 0;
+    car.slideTimer = 0;
+    car.wear = 0;
+    car.blockTimer = 0;
+    car.roll = 0;
+    car.pitch = 0;
+    car.px = car.x;
+    car.py = car.y;
   }
   game.camera.x = game.player.x;
   game.camera.y = game.player.y;

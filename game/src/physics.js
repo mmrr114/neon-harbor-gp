@@ -29,6 +29,21 @@ export function createCar(liveryIndex, x, y, angle) {
     item: null,
     shield: false,
     spinTimer: 0,
+    // Contact state, owned by contact.js: a hard hit leaves a recoverable slide
+    // (grip loss, ~0.5 s), notable hits leave visible wear (visual only), and a
+    // defensive block shows a telegraphed indicator while it holds.
+    slideTimer: 0,
+    wear: 0,
+    blockTimer: 0,
+    // Body pose for the renderer: roll under lateral load, squat/dive under
+    // acceleration and braking. Visual only — the handling never reads these.
+    roll: 0,
+    pitch: 0,
+    // Previous position, saved by stepGame before each step: the swept-circle
+    // contact test in contact.js reads it, so a fast car cannot tunnel through
+    // another between two sampled positions.
+    px: x,
+    py: y,
     itemBoostTimer: 0,
     magnetTimer: 0,
     flareTimer: 0,
@@ -65,6 +80,9 @@ export function stepCar(car, input, dt, track, mods = {}) {
   // A spin: no input, heavy speed loss, the car rotates in place.
   if (car.spinTimer > 0) {
     car.spinTimer = Math.max(0, car.spinTimer - dt);
+    car.slideTimer = 0;
+    car.roll += (0 - car.roll) * Math.min(1, 5 * dt);
+    car.pitch += (0 - car.pitch) * Math.min(1, 5 * dt);
     car.angle += 5.5 * dt;
     car.drifting = false;
     car.boosting = false;
@@ -93,6 +111,9 @@ export function stepCar(car, input, dt, track, mods = {}) {
   const boostDrainMult = mods.boostDrainMult ?? 1;
   const offTrackMaxMult = mods.offTrackMaxMult ?? 1;
   const steerLock = mods.steerLock ?? 0;
+
+  // A contact slide: the grip is gone for half a second while the car recovers.
+  if (car.slideTimer > 0) car.slideTimer = Math.max(0, car.slideTimer - dt);
 
   const boosting = input.boost && car.boost > CAR.boostMinToUse;
   car.boosting = boosting;
@@ -127,8 +148,16 @@ export function stepCar(car, input, dt, track, mods = {}) {
   const turn = steer * CAR.turnRate * speedFactor * (drifting ? CAR.driftTurn : 1) * dt;
   car.angle += turn;
 
-  // Lateral grip: high normally, loose while drifting, worse off-track.
-  const grip = (drifting ? CAR.driftGrip : CAR.grip) * (offTrack ? 0.6 : 1) * gripMult;
+  // Body roll under lateral load and squat/dive under acceleration and braking,
+  // eased so the pose never jumps: the car reads its speed and its contact.
+  const rollTarget = clamp(steer * speedFactor * 0.14, -0.18, 0.18) + (drifting ? steer * 0.06 : 0);
+  car.roll += (rollTarget - car.roll) * Math.min(1, 7 * dt);
+  const pitchTarget = (input.brake && vF > 5) ? 0.07 : input.throttle ? -0.05 : 0;
+  car.pitch += (pitchTarget - car.pitch) * Math.min(1, 6 * dt);
+
+  // Lateral grip: high normally, loose while drifting, worse off-track — and
+  // nearly gone while a contact slide is still running out.
+  const grip = (drifting ? CAR.driftGrip : CAR.grip) * (offTrack ? 0.6 : 1) * gripMult * (car.slideTimer > 0 ? 0.4 : 1);
   vL *= Math.exp(-grip * dt);
 
   if (drifting && Math.abs(vF) > 150) {

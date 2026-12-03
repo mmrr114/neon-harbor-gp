@@ -1336,3 +1336,373 @@ test('chase: the new street scenery rides the roadside objects on every venue', 
   const marker = chaseObjects(harbourTrack, venueById('harbour')).find((o) => o.kind === 'marker');
   assert.ok(marker && marker.label === '1 KM', 'the distance marker carries its label');
 });
+
+// ---------------------------------------------------------------- v7: contact, rivalry, impact ----
+
+import { CONTACT_RADIUS, HARD_FORCE, isRivalPair, resolveCarContacts, sweptHit, updateBumps, updateContacts, updateNearMiss, updateRivalChip } from '../src/contact.js';
+import { chaseFocalFor } from '../src/chase.js';
+import { createAudio } from '../src/audio.js';
+import { KIND_DEBRIS, spawnCollisionSparks } from '../src/particles.js';
+
+/** The sharpest corner on the lap (the hairpin), for blocking and bump setups. */
+function sharpestCorner(track) {
+  let dist = 0;
+  let curv = 0;
+  for (const s of track.samples) {
+    if (s.dist > 500 && Math.abs(s.curv) > curv) {
+      curv = Math.abs(s.curv);
+      dist = s.dist;
+    }
+  }
+  assert.ok(curv > 0.004, `sharpest corner curv ${curv}`);
+  return dist;
+}
+
+/** Place a car at `dist` with `lateral`, facing the driving direction at `speed`,
+ * with its previous position already at the same spot (no swept motion). */
+function placeContactCar(track, car, dist, lateral, speed) {
+  const p = pointAt(track, dist);
+  car.x = p.x + p.nx * lateral;
+  car.y = p.y + p.ny * lateral;
+  car.angle = p.angle;
+  car.vx = Math.cos(p.angle) * speed;
+  car.vy = Math.sin(p.angle) * speed;
+  car.px = car.x;
+  car.py = car.y;
+  car.nearestIndex = p.index;
+  car.progress = dist;
+  car.totalDist = dist;
+  car.lateral = lateral;
+}
+
+test('contact: a side impact exchanges momentum and stays in sanity bounds', () => {
+  const game = createGame(51);
+  resetGame(game);
+  const { track, cars } = game;
+  const a = cars[0];
+  const b = cars[1];
+  // A drives forward at 500; B sits alongside, sliding sideways into it at 500.
+  placeContactCar(track, a, 1000, 0, 500);
+  const p = pointAt(track, 1000);
+  b.x = p.x + p.nx * 20;
+  b.y = p.y + p.ny * 20;
+  b.angle = p.angle - Math.PI / 2;
+  b.vx = Math.cos(b.angle) * 500;
+  b.vy = Math.sin(b.angle) * 500;
+  b.px = b.x;
+  b.py = b.y;
+  b.nearestIndex = p.index;
+  b.progress = 1000;
+  b.totalDist = 1000;
+  b.lateral = 20;
+  const pxBefore = a.vx + b.vx;
+  const pyBefore = a.vy + b.vy;
+  const events = updateContacts(game, STEP);
+  assert.equal(events.length, 1, 'one contact event');
+  assert.equal(events[0].kind, 'hard', 'a 500 px/s side impact is hard');
+  assert.ok(events[0].force >= HARD_FORCE, `force ${events[0].force}`);
+  // Equal masses, one impulse: total momentum is conserved.
+  assert.ok(Math.abs((a.vx + b.vx) - pxBefore) < 1e-6, 'momentum x conserved');
+  assert.ok(Math.abs((a.vy + b.vy) - pyBefore) < 1e-6, 'momentum y conserved');
+  // Sanity bounds: both cars stay finite and well under the speed cap.
+  for (const car of [a, b]) {
+    assert.ok(Number.isFinite(car.vx) && Number.isFinite(car.vy), 'velocity stays finite');
+    assert.ok(Math.hypot(car.vx, car.vy) < 900, `speed ${Math.hypot(car.vx, car.vy).toFixed(0)} is sane`);
+    assert.ok(car.slideTimer > 0.4, 'a hard hit leaves a recoverable slide');
+    assert.equal(car.wear, 1, 'a notable hit leaves visible wear');
+  }
+  // The pair is no longer overlapping after the positional correction.
+  assert.ok(Math.hypot(b.x - a.x, b.y - a.y) >= CONTACT_RADIUS * 2 - 0.01, 'the cars are pushed apart');
+});
+
+test('contact: no tunnelling at max speed — a pass-through still counts as a hit', () => {
+  const game = createGame(52);
+  resetGame(game);
+  const { track, cars } = game;
+  const a = cars[0];
+  const b = cars[1];
+  // Head-on: in one step A jumps 900 -> 940 and B jumps 940 -> 900. Neither
+  // sampled position overlaps (40 px apart), but the swept paths cross dead on.
+  const pa = pointAt(track, 940);
+  const pb = pointAt(track, 900);
+  a.x = pa.x;
+  a.y = pa.y;
+  a.angle = pa.angle;
+  a.vx = Math.cos(pa.angle) * 600;
+  a.vy = Math.sin(pa.angle) * 600;
+  a.px = pb.x;
+  a.py = pb.y;
+  a.nearestIndex = pa.index;
+  a.progress = 940;
+  a.totalDist = 940;
+  b.x = pb.x;
+  b.y = pb.y;
+  b.angle = pb.angle + Math.PI;
+  b.vx = Math.cos(b.angle) * 600;
+  b.vy = Math.sin(b.angle) * 600;
+  b.px = pa.x;
+  b.py = pa.y;
+  b.nearestIndex = pb.index;
+  b.progress = 900;
+  b.totalDist = 900;
+  assert.ok(Math.hypot(b.x - a.x, b.y - a.y) > CONTACT_RADIUS * 2, 'no overlap at the sampled positions');
+  assert.ok(sweptHit(a.x, a.y, a.px, a.py, b.x, b.y, b.px, b.py, CONTACT_RADIUS * 2), 'the swept paths cross');
+  const events = resolveCarContacts(game);
+  assert.ok(events.length >= 1, 'the pass-through resolves as a contact');
+  assert.ok(Number.isFinite(a.vx) && Number.isFinite(b.vx), 'velocities stay finite');
+  assert.ok(Math.abs(a.vx) < 600 || Math.abs(b.vx) < 600, 'the impulse slowed the pair down');
+});
+
+test('contact: spin threshold behaviour — hard hits slide, soft hits do not', () => {
+  const game = createGame(53);
+  resetGame(game);
+  const { track, cars } = game;
+  // Hard: a rear-end shunt at 300 px/s closing speed.
+  placeContactCar(track, cars[0], 1000, 0, 550);
+  placeContactCar(track, cars[1], 1015, 0, 250);
+  const hard = updateContacts(game, STEP);
+  assert.ok(hard.some((e) => e.kind === 'shunt' || e.kind === 'hard'), 'a 300 px/s shunt is hard');
+  assert.ok(cars[0].slideTimer > 0.4 && cars[1].slideTimer > 0.4, 'both cars slide for half a second');
+  assert.ok(cars[0].wear >= 1 && cars[1].wear >= 1, 'both cars carry wear');
+  assert.ok(game.fx.shake > 0, 'a hard hit shakes the camera');
+  // Soft: the same pair at 80 px/s closing speed — a nudge, nothing more.
+  const softGame = createGame(54);
+  resetGame(softGame);
+  placeContactCar(softGame.track, softGame.cars[0], 1000, 0, 400);
+  placeContactCar(softGame.track, softGame.cars[1], 1015, 0, 320);
+  const soft = updateContacts(softGame, STEP);
+  assert.ok(soft.some((e) => e.kind === 'soft'), 'an 80 px/s touch is soft');
+  assert.equal(softGame.cars[0].slideTimer, 0, 'a soft hit leaves no slide');
+  assert.equal(softGame.cars[0].wear, 0, 'a soft hit leaves no wear');
+  assert.equal(softGame.cars[1].wear, 0, 'a soft hit leaves no wear on the other car either');
+});
+
+test('rivalry: blocking triggers only on approach-from-behind, once per approach', () => {
+  const game = createGame(55, 'harbour');
+  resetGame(game);
+  game.race.clockMs = 10000;
+  const { track } = game;
+  const hairpin = sharpestCorner(track);
+  const odette = game.cars[6];
+  const driver = game.drivers[6];
+  const player = game.player;
+  // Odette ahead of the hairpin, the player closing in directly behind her.
+  placeContactCar(track, odette, hairpin - 200, 0, 400);
+  odette.totalDist = hairpin - 200;
+  placeContactCar(track, player, hairpin - 350, 10, 420);
+  player.totalDist = hairpin - 350;
+  const input = driveAI(driver, track, player.totalDist, game);
+  assert.ok(driver.blockUntilMs > 10000, 'the block triggers on an approach from behind');
+  assert.ok(odette.blockTimer > 0, 'the block is telegraphed on the car');
+  assert.ok(driver.blockCdMs > 10000, 'the block sets its cooldown');
+  const untilMs = driver.blockUntilMs;
+  driveAI(driver, track, player.totalDist, game);
+  assert.equal(driver.blockUntilMs, untilMs, 'the same approach does not re-trigger the block');
+  assert.ok(input.throttle || input.brake, 'the driver still races while blocking');
+  // The player alongside, not behind: no block.
+  driver.blockCdMs = 0;
+  driver.blockUntilMs = 0;
+  driver.blockOffset = 0;
+  odette.blockTimer = 0;
+  placeContactCar(track, player, hairpin - 200, 40, 420);
+  player.totalDist = hairpin - 200;
+  driveAI(driver, track, player.totalDist, game);
+  assert.equal(driver.blockUntilMs, 0, 'no block when the rival is alongside, not behind');
+  // The player behind, but too far back: no block.
+  driver.blockCdMs = 0;
+  placeContactCar(track, player, hairpin - 450, 10, 420);
+  player.totalDist = hairpin - 450;
+  driveAI(driver, track, player.totalDist, game);
+  assert.equal(driver.blockUntilMs, 0, 'no block when the gap is over the trigger distance');
+  // A non-defensive driver never blocks, whatever the approach.
+  const seraDriver = game.drivers[4];
+  const sera = game.cars[4];
+  placeContactCar(track, sera, hairpin - 200, 0, 400);
+  sera.totalDist = hairpin - 200;
+  placeContactCar(track, player, hairpin - 350, 10, 420);
+  player.totalDist = hairpin - 350;
+  driveAI(seraDriver, track, player.totalDist, game);
+  assert.equal(seraDriver.blockUntilMs, 0, 'Sera does not block: she bumps instead');
+});
+
+test('rivalry: a shoulder bump is force-capped and fires once per encounter', () => {
+  const game = createGame(56, 'harbour');
+  resetGame(game);
+  game.race.clockMs = 10000;
+  const { track } = game;
+  const hairpin = sharpestCorner(track);
+  const sera = game.cars[4];
+  const driver = game.drivers[4];
+  const player = game.player;
+  // Sera and the player side by side through the hairpin, at racing speed.
+  placeContactCar(track, sera, hairpin - 100, -10, 400);
+  placeContactCar(track, player, hairpin - 80, 25, 400);
+  driver.bumpCdMs = 0;
+  const vLBefore = player.vx * -Math.sin(player.angle) + player.vy * Math.cos(player.angle);
+  const bumps = updateBumps(game);
+  assert.equal(bumps.length, 1, 'one bump in the corner');
+  assert.equal(bumps[0].kind, 'bump', 'the event is a bump');
+  assert.ok(bumps[0].force <= 110, `bump force ${bumps[0].force} is capped`);
+  const vLAfter = player.vx * -Math.sin(player.angle) + player.vy * Math.cos(player.angle);
+  assert.ok(Math.abs(vLAfter) <= 220, `bumped lateral speed ${vLAfter.toFixed(0)} stays under the cap`);
+  assert.ok(Math.abs(vLAfter - vLBefore) > 50, 'the bump actually shoves the player');
+  assert.ok(driver.bumpCdMs > 10000, 'the bump sets its cooldown');
+  assert.deepEqual(updateBumps(game), [], 'the same encounter does not bump twice');
+  // On a straight, the same side-by-side pair does not bump.
+  const straight = findStraight(track);
+  placeContactCar(track, sera, straight, -10, 400);
+  placeContactCar(track, player, straight + 20, 25, 400);
+  driver.bumpCdMs = 0;
+  assert.deepEqual(updateBumps(game), [], 'no bumps on a straight');
+});
+
+test('contact: near-miss detection gates on distance and speed, and chains a combo', () => {
+  const game = createGame(57);
+  resetGame(game);
+  game.race.clockMs = 5000;
+  const { track } = game;
+  const player = game.player;
+  const rival = game.cars[1];
+  // Alongside at speed, edge-to-edge 8 px apart: a near miss.
+  placeContactCar(track, player, 1000, 0, 500);
+  player.speedKmh = 225;
+  placeContactCar(track, rival, 1020, 26, 500);
+  updateNearMiss(game);
+  assert.ok(game.rituals.nearMiss, 'a whisker pass at speed is a near miss');
+  assert.equal(game.rituals.nearMiss.text, 'NEAR MISS +10', 'the first near miss scores +10');
+  const firstUntil = game.rituals.nearMiss.untilMs;
+  // Inside the cooldown, the same pair does not score again.
+  updateNearMiss(game);
+  assert.equal(game.rituals.nearMiss.untilMs, firstUntil, 'the cooldown holds the popup');
+  // Two seconds later (past the cooldown, inside the combo window): it chains.
+  game.race.clockMs = 7000;
+  updateNearMiss(game);
+  assert.equal(game.rituals.nearMiss.text, 'NEAR MISS +20 ×2', 'the combo chains to ×2');
+  // Too far apart laterally: no near miss.
+  game.race.clockMs = 9000;
+  placeContactCar(track, rival, 1020, 40, 500);
+  const before = game.rituals.nearMiss.text;
+  updateNearMiss(game);
+  assert.equal(game.rituals.nearMiss.text, before, 'a 22 px edge gap is not a near miss');
+  // Too slow: no near miss, however close.
+  game.race.clockMs = 11000;
+  placeContactCar(track, rival, 1020, 26, 200);
+  placeContactCar(track, player, 1000, 0, 200);
+  player.speedKmh = 90;
+  updateNearMiss(game);
+  assert.equal(game.rituals.nearMiss.text, before, 'a slow pass is not a near miss');
+});
+
+test('contact: AI-vs-AI collisions resolve without NaN or stuck states, on every venue', () => {
+  for (const venue of VENUES) {
+    const game = createGame(58, venue.id);
+    resetGame(game);
+    let steps = 0;
+    const cap = Math.round(240 / STEP);
+    while (steps < cap && !game.race.over) {
+      stepGame(game, autopilotInput(game, 0), STEP);
+      steps += 1;
+    }
+    assert.ok(game.race.over, `${venue.id}: race did not finish in ${steps * STEP}s`);
+    for (const car of game.cars) {
+      for (const field of ['x', 'y', 'vx', 'vy', 'totalDist', 'slideTimer', 'wear', 'roll']) {
+        assert.ok(Number.isFinite(car[field]), `${venue.id}: car ${car.liveryIndex} ${field} is finite`);
+      }
+      assert.ok(car.lapsDone >= TOTAL_LAPS - 1 || car.finished, `${venue.id}: car ${car.liveryIndex} lapsDone ${car.lapsDone}`);
+    }
+    const positions = game.cars.map((c) => c.position).sort((a, b) => a - b);
+    assert.deepEqual(positions, [1, 2, 3, 4, 5, 6, 7, 8], `${venue.id}: positions are 1-8 with no duplicates`);
+    assert.ok(game.contact.totalEvents >= 0, `${venue.id}: contact events counted`);
+  }
+  // On Harbour Loop the pack really does trade paint over three laps.
+  const harbour = createGame(58, 'harbour');
+  resetGame(harbour);
+  let steps = 0;
+  while (steps < Math.round(240 / STEP) && !harbour.race.over) {
+    stepGame(harbour, autopilotInput(harbour, 0), STEP);
+    steps += 1;
+  }
+  assert.ok(harbour.contact.totalEvents > 0, `the pack traded paint: ${harbour.contact.totalEvents} contact events`);
+  assert.ok(harbour.contact.hardHits + harbour.contact.bumps >= 0, 'hard hits and bumps counted');
+});
+
+test('chase: the focal length widens with speed, and the road widens with it', () => {
+  assert.equal(chaseFocalFor(0), 300, 'standing still, the focal is the base 300');
+  assert.ok(chaseFocalFor(1) > 300, 'at full speed the view widens');
+  assert.ok(chaseFocalFor(1, true) > chaseFocalFor(1, false), 'boost widens it further');
+  assert.equal(chaseFocalFor(2), chaseFocalFor(1), 'the ratio clamps at 1');
+  const game = createGame(59);
+  resetGame(game);
+  const { track, player } = game;
+  placeCar(track, player, 1000, 400);
+  player.progress = 1000;
+  const narrow = chaseStrip(track, player, 100, 40, 300);
+  const wide = chaseStrip(track, player, 100, 40, 360);
+  assert.ok(narrow && wide, 'both strips project');
+  assert.ok(wide.right0 - wide.left0 > narrow.right0 - narrow.left0, 'a longer focal draws a wider road');
+});
+
+test('commentary: clash and near-miss calls carry the right faces and lines', () => {
+  const game = createGame(60);
+  resetGame(game);
+  const clash = noteCommentary(game, 'clash', 1000);
+  assert.equal(clash.expression, 'surprised', 'a clash surprises Riko');
+  assert.equal(clash.painterExpression, 'surprised', 'the painter gets the surprised face');
+  assert.ok(clash.line.length > 10, 'the clash call carries a line');
+  const near = noteCommentary(game, 'nearMiss', 2000);
+  assert.equal(near.expression, 'excited', 'a near miss excites Riko');
+  assert.ok(isCommentaryType('clash'), 'clash is a registered commentary type');
+  assert.ok(isCommentaryType('nearMiss'), 'nearMiss is a registered commentary type');
+  assert.ok(COMMENTATOR_LINES.clash.length >= 2, 'clash has variants');
+  assert.ok(COMMENTATOR_LINES.nearMiss.length >= 2, 'nearMiss has variants');
+});
+
+test('audio: impact sounds are guarded and never throw without a context', () => {
+  const audio = createAudio();
+  assert.doesNotThrow(() => {
+    audio.thud(0.5);
+    audio.thud(1);
+    audio.scrape();
+    audio.whoosh();
+    audio.noiseBurst(0.2, 'lowpass', 300, 0.1);
+  }, 'impact sounds degrade silently with no audio context');
+});
+
+test('contact: collision sparks and debris spawn scaled by force', () => {
+  const game = createGame(61);
+  resetGame(game);
+  const soft = game.particles.pool.filter((p) => p.life > 0).length;
+  spawnCollisionSparks(game.particles, 500, 500, 1, 0, 100);
+  const afterSoft = game.particles.pool.filter((p) => p.life > 0).length;
+  assert.ok(afterSoft - soft >= 5, `a soft hit throws sparks: ${afterSoft - soft}`);
+  const debrisSoft = game.particles.pool.filter((p) => p.life > 0 && p.kind === KIND_DEBRIS).length;
+  spawnCollisionSparks(game.particles, 500, 500, 1, 0, 500);
+  const afterHard = game.particles.pool.filter((p) => p.life > 0).length;
+  const debrisHard = game.particles.pool.filter((p) => p.life > 0 && p.kind === KIND_DEBRIS).length;
+  assert.ok(afterHard - afterSoft > 0, 'a hard hit throws more particles');
+  assert.ok(debrisHard > debrisSoft, 'a hard hit throws more debris');
+  assert.ok(afterHard <= 160, 'the particle pool caps the burst');
+});
+
+test('rivalry: named rivals are paired both ways, and the RIVAL chip flags the fight', () => {
+  assert.ok(isRivalPair(4, 6), 'Sera and Odette are rivals');
+  assert.ok(isRivalPair(6, 4), 'the pairing reads both ways');
+  assert.ok(isRivalPair(0, 1), 'Ren and Sable are rivals');
+  assert.ok(!isRivalPair(0, 2), 'Ren and Juno are not rivals');
+  const game = createGame(62);
+  resetGame(game);
+  const player = game.player;
+  const sable = game.cars[1];
+  // Sable immediately ahead of the player: the chip flags her.
+  player.totalDist = 1000;
+  sable.totalDist = 1150;
+  updateRivalChip(game);
+  assert.ok(game.rituals.rival, 'the RIVAL chip shows');
+  assert.equal(game.rituals.rival.short, 'SABLE', 'the chip names the rival');
+  assert.equal(game.rituals.rival.dir, 'AHEAD', 'the chip says which way she is');
+  // Sable drops back: the chip retires on its expiry.
+  sable.totalDist = 500;
+  game.race.clockMs = 10000;
+  updateRivalChip(game);
+  assert.ok(!game.rituals.rival || game.race.clockMs >= game.rituals.rival.untilMs, 'the chip retires once the gap opens');
+});

@@ -25,6 +25,8 @@ export const COMMENTARY_EXPRESSIONS = {
   itemUse: 'excited',
   skill: 'excited',
   incident: 'surprised',
+  clash: 'surprised',
+  nearMiss: 'excited',
   sector: 'neutral',
   sectorBest: 'excited',
   lap: 'neutral',

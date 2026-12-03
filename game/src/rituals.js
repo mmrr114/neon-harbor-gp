@@ -25,6 +25,11 @@ export function createRituals() {
     drift: { drifting: false, chainTime: 0, points: 0, banked: 0, popupText: '', popupUntilMs: 0 },
     sectors: { bestS1Ms: 0, bestS2Ms: 0, lapS1Ms: 0, lastSplit: null },
     overtake: { from: 0, to: 0, untilMs: 0 },
+    // v7 contact chips: a clash callout, a near-miss popup and the RIVAL flag —
+    // all { text, untilMs } (rival: { short, dir, untilMs }), all null when quiet.
+    clash: null,
+    nearMiss: null,
+    rival: null,
     prevPosition: 8,
     prevTotalDist: 0,
   };

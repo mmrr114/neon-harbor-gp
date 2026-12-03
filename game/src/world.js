@@ -287,6 +287,15 @@ export const COMMENTATOR_LINES = {
     'Chaos on the circuit! Someone\u2019s night just got harder!',
     'Oh! A spin! The field scatters like startled gulls!',
   ],
+  clash: [
+    'Contact! Two cars trade paint — the crowd is on its feet!',
+    'They bang wheels into the corner — what a battle this is!',
+    'Sparks fly! That was no love tap — that was a proper clash!',
+  ],
+  nearMiss: [
+    'A near miss at full speed — inches in it! The crowd gasps!',
+    'That was close! They thread the needle and somehow both stay in it!',
+  ],
   sector: [
     'Sector one done — Ren through the first split, steady as she goes.',
     'Through the sector — Ren keeps the rhythm, lap after lap.',

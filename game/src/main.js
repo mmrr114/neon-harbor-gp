@@ -215,6 +215,13 @@ function frame(now) {
   const dt = Math.min((now - last) / 1000, MAX_FRAME);
   last = now;
   handleActions();
+  // Impact sounds, queued by the contact layer during the race step: thuds and
+  // scrapes from clashes, whooshes from near misses. Drained once a frame.
+  for (const ev of game.fx.audio.splice(0)) {
+    if (ev.type === 'thud') audio.thud(ev.force ?? 0.5);
+    else if (ev.type === 'scrape') audio.scrape();
+    else if (ev.type === 'whoosh') audio.whoosh();
+  }
   if (screen === SCREEN_COUNTDOWN) {
     countdownMs -= dt * 1000;
     countdownAgeMs += dt * 1000;
@@ -231,10 +238,16 @@ function frame(now) {
     }
     updateCamera(dt);
   } else if (screen === SCREEN_RACE) {
-    accumulator += dt;
-    while (accumulator >= STEP && screen === SCREEN_RACE) {
-      stepRace(STEP);
-      accumulator -= STEP;
+    // A hard shunt freezes the race for a beat (hit-stop): the frame holds while
+    // the impact lands, then the race resumes.
+    if (game.fx.hitStop > 0) {
+      game.fx.hitStop -= dt;
+    } else {
+      accumulator += dt;
+      while (accumulator >= STEP && screen === SCREEN_RACE) {
+        stepRace(STEP);
+        accumulator -= STEP;
+      }
     }
     const player = game.player;
     audio.setEngine(Math.min(1, player.speedKmh / 260), player.drifting, player.boosting);
