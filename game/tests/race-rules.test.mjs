@@ -602,3 +602,240 @@ test('physics: a spinning car ignores its input and sheds speed', () => {
   assert.ok(Math.hypot(car.vx, car.vy) < speedBefore * 0.6, 'the spin sheds speed');
   assert.ok(Math.abs(car.angle - angleBefore) > 1, 'the car rotates in the spin');
 });
+
+/* ---- v4: chase view, dashboard, expressions, catchphrases, cut-ins ---- */
+
+import { CHASE_DRAW_DIST, VIEW_CHASE, VIEW_TOP, chaseCarsAhead, chaseObjects, chaseStrip, chaseStrips, dashboardValues, projectChase, setView, toggleView } from '../src/chase.js';
+import { CUTIN_MS, activeCutin, createCutins, cutinSpec, queenCutinSpec, triggerCutin } from '../src/cutins.js';
+import { DIRECTOR_LINES, DRIVER_LINES, EXPRESSIONS, QUEEN_LINES, lineFor } from '../src/world.js';
+
+test('chase: a car ahead renders larger and nearer than one further ahead', () => {
+  const game = createGame(21);
+  resetGame(game);
+  const { track, player, cars } = game;
+  placeCar(track, player, 1000, 400);
+  player.progress = 1000;
+  player.totalDist = 1000;
+  const near = cars[1];
+  const far = cars[2];
+  placeCar(track, near, 1200, 400);
+  near.progress = 1200;
+  near.totalDist = 1200;
+  placeCar(track, far, 1600, 400);
+  far.progress = 1600;
+  far.totalDist = 1600;
+  const pn = projectChase(player, near.x, near.y);
+  const pf = projectChase(player, far.x, far.y);
+  assert.ok(pn && pf, 'both cars project in front of the camera');
+  assert.ok(pn.scale > pf.scale, `near car scale ${pn.scale.toFixed(2)} > far car scale ${pf.scale.toFixed(2)}`);
+  assert.ok(pn.sy > pf.sy, 'the nearer car sits lower on screen');
+  // The near car is on the straight ahead, so it sits near the centre line; the far
+  // car is already into the hairpin's bend, so it has moved left — both stay on screen.
+  assert.ok(Math.abs(pn.sx - 480) < 60, 'the near car is near the centre line');
+  assert.ok(pf.sx > 0 && pf.sx < 960, 'the far car is still on screen');
+  // A car behind the player never projects.
+  placeCar(track, far, 800, 400);
+  far.progress = 800;
+  far.totalDist = 800;
+  assert.equal(projectChase(player, far.x, far.y), null, 'a car behind the camera does not project');
+  // chaseCarsAhead lists the cars ahead, far first for the painter's order.
+  placeCar(track, far, 1600, 400);
+  far.progress = 1600;
+  far.totalDist = 1600;
+  const ahead = chaseCarsAhead(game);
+  assert.equal(ahead.length, 2, 'two cars ahead');
+  assert.ok(ahead[0].gap > ahead[1].gap, 'far car first, near car last');
+});
+
+test('chase: road strips project ahead of the player and shrink with distance', () => {
+  const game = createGame(22);
+  resetGame(game);
+  const { track, player } = game;
+  placeCar(track, player, 1000, 400);
+  player.progress = 1000;
+  const near = chaseStrip(track, player, 100);
+  const far = chaseStrip(track, player, 800);
+  assert.ok(near && far, 'both strips project');
+  assert.ok(far.scale0 < near.scale0, `far strip scale ${far.scale0.toFixed(2)} < near strip scale ${near.scale0.toFixed(2)}`);
+  assert.ok(near.right0 - near.left0 > far.right1 - far.left1, 'the road narrows with distance');
+  assert.ok(near.y0 > far.y0, 'the far strip sits higher, toward the horizon');
+  const strips = chaseStrips(track, player);
+  assert.ok(strips.length > 10, `${strips.length} strips to the draw distance`);
+  assert.ok(strips.every((s) => s.d <= CHASE_DRAW_DIST), 'no strip past the draw distance');
+});
+
+test('chase: the view toggle preserves the race underneath', () => {
+  const game = createGame(23);
+  resetGame(game);
+  let steps = 0;
+  while (steps < 120) {
+    stepGame(game, autopilotInput(game, 0), STEP);
+    steps += 1;
+  }
+  const distBefore = game.player.totalDist;
+  const posBefore = game.player.position;
+  const clockBefore = game.race.clockMs;
+  assert.equal(game.view, VIEW_TOP, 'top-down is the default view');
+  assert.equal(toggleView(game), VIEW_CHASE, 'C flips to the chase view');
+  assert.equal(game.view, VIEW_CHASE, 'the chase view holds');
+  assert.equal(game.player.totalDist, distBefore, 'toggling moves no car');
+  assert.equal(game.player.position, posBefore, 'toggling changes no position');
+  assert.equal(game.race.clockMs, clockBefore, 'toggling stops no clock');
+  assert.equal(toggleView(game), VIEW_TOP, 'C flips back to top-down');
+  assert.equal(setView(game, VIEW_CHASE), VIEW_CHASE, 'setView sets the chase view');
+  assert.equal(setView(game, 'bogus'), VIEW_TOP, 'an unknown view falls back to top-down');
+});
+
+test('chase: roadside objects come from the track dressing', () => {
+  const track = buildTrack();
+  const objects = chaseObjects(track);
+  assert.ok(objects.some((o) => o.kind === 'gantry' && o.dist === 0), 'the start gantry is at the line');
+  assert.equal(objects.filter((o) => o.kind === 'floodlight').length, 6, 'six floodlight masts');
+  assert.equal(objects.filter((o) => o.kind === 'billboard').length, 5, 'five neon billboards');
+  assert.equal(objects.filter((o) => o.kind === 'crane').length, 2, 'two dock cranes');
+  assert.equal(objects.filter((o) => o.kind === 'grandstand').length, 3, 'three grandstands');
+  for (const o of objects) {
+    assert.ok(o.dist >= 0 && o.dist < track.totalLength, `${o.kind} dist ${o.dist} is on the lap`);
+    assert.ok(Number.isFinite(o.lateral), `${o.kind} lateral is finite`);
+  }
+  const board = objects.find((o) => o.kind === 'billboard' && o.label === 'NEON HARBOR GP');
+  assert.ok(board && board.color === '#19d3ff', 'the event billboard keeps its colour');
+});
+
+test('lines: every character has a line for every moment, and they are distinct', () => {
+  assert.deepEqual(EXPRESSIONS, ['confident', 'focused', 'frustrated', 'surprised'], 'four expression states');
+  const driverEvents = ['skill', 'overtake', 'itemUse', 'itemHit', 'victory', 'defeat', 'finalLap'];
+  for (let i = 0; i < 8; i += 1) {
+    for (const event of driverEvents) {
+      const line = lineFor('driver', i, event);
+      assert.ok(typeof line === 'string' && line.length > 10, `driver ${i} ${event} line`);
+    }
+  }
+  // Skill lines are distinct per driver — Sera's bravado is not Odette's composure.
+  const skillLines = DRIVER_LINES.map((d) => d.skill);
+  assert.equal(new Set(skillLines).size, 8, 'eight distinct skill lines');
+  assert.ok(DRIVER_LINES[4].skill.toLowerCase().includes('dive bomb'), 'Sera dives');
+  assert.ok(DRIVER_LINES[6].skill.toLowerCase().includes('iron curtain'), 'Odette holds the line');
+  const queenEvents = ['ceremony', 'victory', 'surprise'];
+  for (let i = 0; i < 4; i += 1) {
+    for (const event of queenEvents) {
+      assert.ok(lineFor('queen', i, event).length > 10, `queen ${i} ${event} line`);
+    }
+  }
+  assert.equal(new Set(QUEEN_LINES.map((q) => q.ceremony)).size, 4, 'four distinct ceremony lines');
+  for (const event of ['rain', 'wind', 'clear', 'finalLap', 'photoFinish']) {
+    assert.ok(lineFor('director', 0, event).length > 10, `director ${event} line`);
+    assert.equal(DIRECTOR_LINES[event], lineFor('director', 0, event), 'director lines match the table');
+  }
+  assert.equal(lineFor('driver', 99, 'skill'), '', 'an unknown driver has no line');
+});
+
+test('cutins: trigger, expiry, queue, and the right face and line per moment', () => {
+  const cutins = createCutins();
+  assert.equal(activeCutin(cutins, 0), null, 'no cut-in before a moment');
+  const skill = cutinSpec('skill', 4);
+  assert.equal(skill.expression, 'focused', 'a skill fires with the focused face');
+  assert.ok(skill.line.includes('Dive bomb'), 'Sera’s skill line is her own');
+  assert.equal(skill.portraitKind, 'driver', 'a driver cut-in shows the driver');
+  const event = cutinSpec('event', 0, 'rain');
+  assert.equal(event.portraitKind, 'director', 'a variable announcement shows the director');
+  assert.equal(event.expression, 'focused', 'the director announces focused');
+  assert.ok(event.line.toLowerCase().includes('rain'), 'the rain announcement names the rain');
+  const queen = queenCutinSpec(0, 'surprise');
+  assert.equal(queen.expression, 'surprised', 'a surprise cut-in shows the surprised face');
+  assert.equal(queen.portraitKind, 'queen', 'a queen cut-in shows the queen');
+  // Trigger, expiry and queue on the race clock.
+  triggerCutin(cutins, skill, 1000);
+  assert.equal(activeCutin(cutins, 1000).line, skill.line, 'the skill cut-in shows');
+  assert.equal(activeCutin(cutins, 1000 + CUTIN_MS - 1).line, skill.line, 'it holds for its full length');
+  assert.equal(activeCutin(cutins, 1000 + CUTIN_MS), null, 'it expires on the clock');
+  triggerCutin(cutins, skill, 5000);
+  const overtake = cutinSpec('overtake', 0);
+  triggerCutin(cutins, overtake, 5100);
+  assert.equal(activeCutin(cutins, 5100).line, skill.line, 'the first cut-in keeps the screen');
+  assert.equal(activeCutin(cutins, 5000 + CUTIN_MS).line, overtake.line, 'the queued cut-in follows it');
+  assert.equal(activeCutin(cutins, 5000 + CUTIN_MS * 2), null, 'the queue drains');
+  // A third moment in the same second is dropped, never stacked.
+  triggerCutin(cutins, skill, 20000);
+  triggerCutin(cutins, overtake, 20100);
+  const hit = cutinSpec('itemHit', 0);
+  triggerCutin(cutins, hit, 20200);
+  assert.equal(activeCutin(cutins, 20000 + CUTIN_MS).line, overtake.line, 'only one cut-in waits');
+  assert.equal(activeCutin(cutins, 20000 + CUTIN_MS * 2), null, 'the dropped third never shows');
+  // A spin shows the frustrated face.
+  assert.equal(cutinSpec('itemHit', 0).expression, 'frustrated', 'being hit is frustrating');
+});
+
+test('dashboard: the values track the car, the clock and the field', () => {
+  const game = createGame(24);
+  resetGame(game);
+  const { player } = game;
+  player.speedKmh = 200;
+  player.boost = 0.7;
+  player.boosting = true;
+  player.braking = false;
+  player.lapsDone = 1;
+  player.lapStartMs = 1000;
+  game.race.clockMs = 61000;
+  player.lapTimesMs = [82000];
+  player.bestLapMs = 80000;
+  // The field, spread so the player sits third: two ahead, five behind.
+  const dists = [800, 1000, 900, 700, 600, 500, 400, 300];
+  game.cars.forEach((c, i) => { c.totalDist = dists[i]; });
+  computePositions(game.race);
+  assert.equal(player.position, 3, 'the setup puts the player third');
+  const dash = dashboardValues(game);
+  assert.equal(dash.speedKmh, 200, 'speed follows the car');
+  assert.equal(dash.boost, 0.7, 'boost follows the car');
+  assert.equal(dash.boosting, true, 'boosting follows the car');
+  assert.equal(dash.gear, '5', 'gear 5 at 200 km/h');
+  assert.ok(dash.rpm > 0.3 && dash.rpm <= 1, `rev ${dash.rpm.toFixed(2)} is a fraction`);
+  assert.equal(dash.lap, 2, 'lap 2 of 3');
+  assert.equal(dash.position, 3, 'third place');
+  assert.equal(dash.lapMs, 60000, 'the current lap time follows the clock');
+  assert.equal(dash.lastLapMs, 82000, 'the last lap time is kept');
+  assert.equal(dash.bestLapMs, 80000, 'the best lap is kept');
+  assert.equal(dash.skillReady, true, 'the skill is ready at the start');
+  assert.equal(dash.order.length, 8, 'the mini tower holds all eight cars');
+  assert.equal(dash.order[0].position, 1, 'the tower is ordered by position');
+  // At a standstill the gear is neutral and the revs idle.
+  player.speedKmh = 0;
+  const idle = dashboardValues(game);
+  assert.equal(idle.gear, 'N', 'neutral at a standstill');
+  assert.ok(idle.rpm < 0.4, 'the revs idle at a standstill');
+});
+
+test('cutins: a skill, an item and a spin fire cut-ins in a real race', () => {
+  const game = createGame(25);
+  resetGame(game);
+  const { player } = game;
+  assert.ok(activateSkill(game, player), 'the player fires a skill');
+  assert.ok(game.cutins.current, 'the skill fires a cut-in');
+  assert.equal(game.cutins.current.portraitKind, 'driver', 'the cut-in shows the driver');
+  assert.ok(game.cutins.current.line.length > 10, 'the cut-in carries a line');
+  // Advance the clock past the cut-in, then use an item: a fresh cut-in follows.
+  game.race.clockMs += CUTIN_MS + 100;
+  activeCutin(game.cutins, game.race.clockMs);
+  player.item = 'boost';
+  assert.ok(useItem(game, player), 'the player uses an item');
+  assert.equal(activeCutin(game.cutins, game.race.clockMs).line, lineFor('driver', 0, 'itemUse'), 'the item cut-in shows the item line');
+  // Drop an oil slick and drive the player across it: a frustrated cut-in.
+  game.race.clockMs += CUTIN_MS + 100;
+  activeCutin(game.cutins, game.race.clockMs);
+  player.item = 'oil';
+  placeCar(game.track, player, 1000);
+  player.progress = 1000;
+  useItem(game, player);
+  assert.equal(game.systems.oilSlicks.length, 1, 'a slick is on the track');
+  const slick = game.systems.oilSlicks[0];
+  assert.equal(slick.dist, 1000, 'the slick keeps its lap distance for the chase view');
+  // Let the oil-use cut-in expire first, so the spin's cut-in takes the screen.
+  game.race.clockMs += CUTIN_MS + 100;
+  activeCutin(game.cutins, game.race.clockMs);
+  player.x = slick.x;
+  player.y = slick.y;
+  player.spinTimer = 0;
+  stepGame(game, FULL_THROTTLE, STEP);
+  assert.ok(player.spinTimer > 0, 'the player spins on the slick');
+  assert.equal(activeCutin(game.cutins, game.race.clockMs).expression, 'frustrated', 'the spin shows the frustrated face');
+});

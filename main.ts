@@ -3,8 +3,9 @@
 // modules, no library and no network request), and the program hands it in. It copies game/ and
 // screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
 // judge reads, with the vendored make.fun library. This entry is Neon Harbor GP, an original
-// top-down circuit racer: a neon-dusk harbour loop, eight cars, three laps, drift-to-boost,
-// a track overview, countdown start and full standings. Put your 3 or 4 PNG or JPEG
+// circuit racer with a top-down view and a chase (tail) camera, a racing dashboard, driver
+// expression cut-ins and signature lines: a neon-dusk harbour loop, eight cars, three laps,
+// drift-to-boost, a track overview, countdown start and full standings. Put your 3 or 4 PNG or JPEG
 // screenshots in screenshots/ (the first by name is the cover) and run it.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.

@@ -13,6 +13,8 @@ import { createGame, readBestLap, resetGame, saveBestLap, stepGame } from './gam
 import { ACTION_CODEX, ACTION_CONFIRM, ACTION_ITEM, ACTION_PAUSE, ACTION_SKILL, ACTION_TAB_NEXT, ACTION_TAB_PREV, createInput } from './input.js';
 import { activateSkill, useItem } from './systems.js';
 import { createAudio } from './audio.js';
+import { toggleView, setView, VIEW_CHASE } from './chase.js';
+import { cutinSpec, triggerCutin } from './cutins.js';
 import { createRenderer, CODEX_TABS, SCREEN_CODEX, SCREEN_COUNTDOWN, SCREEN_GRID, SCREEN_OVERVIEW, SCREEN_PAUSED, SCREEN_RACE, SCREEN_RESULTS, SCREEN_TITLE } from './render.js';
 import { stageShot } from './shots.js';
 import { teleportCarToDistance } from './race.js';
@@ -52,6 +54,7 @@ let bannerText = '';
 let bannerUntilMs = 0;
 let bannerDirector = false;
 let finalLapAnnounced = false;
+let prevPosition = 8;
 let accumulator = 0;
 let last = performance.now();
 
@@ -71,6 +74,7 @@ function backToTitle() {
 function startCountdown() {
   resetGame(game);
   finalLapAnnounced = false;
+  prevPosition = 8;
   bannerText = '';
   bannerDirector = false;
   countdownMs = COUNTDOWN_MS;
@@ -91,6 +95,8 @@ function announceEvent() {
       : 'CLEAR NIGHT — FASTEST LAPS';
   bannerDirector = true;
   bannerUntilMs = performance.now() + 3500;
+  // The director's portrait cut-in announces the variable with her focused face.
+  triggerCutin(game.cutins, cutinSpec('event', 0, event.type), game.race.clockMs);
   announce(`Race control: ${event.name}. ${event.short}`);
 }
 
@@ -153,6 +159,11 @@ function handleActions() {
     activateSkill(game, game.player);
   } else if (screen === SCREEN_RACE && (actions & ACTION_ITEM)) {
     useItem(game, game.player);
+  } else if ((screen === SCREEN_RACE || screen === SCREEN_COUNTDOWN) && (actions & ACTION_CODEX)) {
+    // C in a race toggles the camera between top-down and the chase view (on the
+    // title screen the same key opens the codex instead — see above).
+    const view = toggleView(game);
+    announce(view === VIEW_CHASE ? 'Chase camera. Press C for the top-down view.' : 'Top-down camera. Press C for the chase view.');
   } else if (screen === SCREEN_PAUSED && (actions & ACTION_PAUSE)) {
     screen = SCREEN_RACE;
     announce('Racing.');
@@ -167,11 +178,17 @@ function stepRace(dt) {
   stepGame(game, game.input.driving(), dt);
   updateCamera(dt);
   const player = game.player;
+  // An overtake into the top 3 fires the player's cut-in (confident face, signature line).
+  if (player.position <= 3 && prevPosition > 3) {
+    triggerCutin(game.cutins, cutinSpec('overtake', 0), game.race.clockMs);
+  }
+  prevPosition = player.position;
   if (player.lapsDone === TOTAL_LAPS - 1 && !player.finished && !finalLapAnnounced) {
     finalLapAnnounced = true;
     bannerText = 'FINAL LAP';
     bannerDirector = false;
     bannerUntilMs = performance.now() + 2500;
+    triggerCutin(game.cutins, cutinSpec('finalLap', 0), game.race.clockMs);
   }
   if (game.race.over) finishRace();
 }
@@ -225,6 +242,10 @@ function frame(now) {
 function runShot(name) {
   const scene = stageShot(name, game);
   if (scene.bestMs) game.bestLapMs = scene.bestMs;
+  if (scene.view) setView(game, scene.view);
+  // A staged cut-in is already slid in: the wall clock barely moves between staging
+  // and the two paints, so a live slide would leave it off-screen in the shot.
+  if (scene.cutin) triggerCutin(game.cutins, cutinSpec(scene.cutin.kind, scene.cutin.driverIndex), game.race.clockMs, { instant: true });
   screen = scene.screen;
   codexTab = scene.codexTab ?? 0;
   // The live loop's camera follow never runs in shot mode, so snap the camera to the
@@ -269,6 +290,7 @@ function dispatchKey(code, type = 'keydown') {
 window.__neonHarbor = {
   game,
   getScreen: () => screen,
+  getView: () => game.view,
   dispatchKey,
   forceFinish() {
     teleportCarToDistance(game.race, game.player, game.track.totalLength * TOTAL_LAPS - 120);

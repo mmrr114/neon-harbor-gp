@@ -12,12 +12,20 @@ straights, hairpins and a harbour-front sweep past cranes and the water basin.
 You are REN #7, starting last on an 8-car grid against 7 AI rivals with
 distinct liveries. Drift through corners to fill your BOOST meter, spend it
 with Shift, watch the LAP counter, SPEED readout, race clock and lap times —
-and mind the wrong-way indicator.
+and mind the wrong-way indicator. Press **C** in a race to switch to the
+**chase camera** — a behind-the-car perspective view of the same race, with a
+full racing dashboard (speedometer dial, boost gauge, gear and rev bar, lap
+and position readouts, skill cooldown, item slot, event chip and a mini
+position tower) along the bottom.
 
 Every driver races with their own identity: a passive **trait** (Ren's Harbour
 Instinct, Sera's Late Braker, Odette's Mirror Line, Mara's Rain Dancer and four
 more) and an active **special skill** on **F** with a cooldown — Second Wind,
-Dive Bomb, Iron Curtain and the rest, announced as they fire. Glowing **item
+Dive Bomb, Iron Curtain and the rest, announced as they fire. When a big moment
+happens — a skill, an overtake into the top 3, an item hit, the final lap — the
+driver's portrait slides in at the screen edge with their current expression
+(confident, focused, frustrated or surprised) and a signature catchphrase; every
+character's lines are collected on the codex's LINES tab. Glowing **item
 boxes** on the racing line hand out one held item at a time (**E** to use):
 Boost Canister, Oil Slick, Aegis Shield, Magnet Tow, Decoy Flare. And every race
 rolls one **race variable**, called by race director Yuko Amamiya at lights-out:
@@ -52,16 +60,19 @@ all art drawn on canvas, all sound synthesised with WebAudio.
 - **Shift** — spend BOOST
 - **F** — fire your driver's special skill (cooldown applies)
 - **E** — use the held item
+- **C** — chase camera / top-down camera (in a race), paddock codex (on the title)
 - **P** — pause
 - **Enter** — confirm / start
 
 Screens: title, pre-race track overview (the whole circuit with its name and
 best lap), pre-race grid with the Harbour Lights and driver intro cards,
-countdown, race, pause, podium results with full standings, per-driver traits
+countdown, race (top-down or chase camera, C to switch), pause, podium results with full standings, per-driver traits
 and skills and the race-variable recap, and the paddock codex (teams & drivers,
 race queens, team presentation with the queens in racing suits, traits/skills/
-items compendium, the circuit) on **C** from the title.
-Staged screenshots: `?shot=start|play|end|title`.
+items compendium, the circuit, signature lines) on **C** from the title.
+Staged screenshots: `?shot=start|play|end|title` — the cover is the chase view
+at speed, play is top-down action with a driver cut-in, end is the grid and
+title is the team presentation.
 
 ## Entry
 

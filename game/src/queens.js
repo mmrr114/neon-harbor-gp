@@ -62,12 +62,15 @@ export function drawLaurel(ctx, x, y, r, color = '#4d9b57') {
   ctx.restore();
 }
 
-/** One eye: white, three-tone gradient iris, pupil, twin catchlights, lashes, brow. */
-function drawEye(ctx, spec, x, y, flip) {
-  // White.
+/** One eye: white, three-tone gradient iris, pupil, twin catchlights, lashes, brow.
+ * `expression` moves the brow and the eye: focused lowers the brow, frustrated angles
+ * it down toward the nose, surprised raises it and widens the eye. */
+function drawEye(ctx, spec, x, y, flip, expression = 'confident') {
+  // White — taller when surprised.
+  const eyeRy = expression === 'surprised' ? 10 : 8.5;
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.ellipse(x, y, 7.5, 8.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(x, y, 7.5, eyeRy, 0, 0, Math.PI * 2);
   ctx.fill();
   // Iris: light at the top, the eye colour mid-way, dark at the rim.
   const g = ctx.createLinearGradient(x, y - 6, x, y + 6);
@@ -106,13 +109,34 @@ function drawEye(ctx, spec, x, y, flip) {
   ctx.beginPath();
   ctx.arc(x, y + 1, 7.5, Math.PI * 0.15, Math.PI * 0.85);
   ctx.stroke();
-  // Brow.
+  // Brow: a gentle arc when confident; lowered and straight when focused; angled
+  // down toward the nose when frustrated; raised high when surprised. The inner end
+  // is the side toward the nose: +x for the left eye, -x for the right eye.
   ctx.strokeStyle = spec.hairDark;
   ctx.lineWidth = 2.2;
-  ctx.beginPath();
-  ctx.moveTo(x - 7, y - 13);
-  ctx.quadraticCurveTo(x, y - 16.5, x + 7, y - 12.5);
-  ctx.stroke();
+  const innerX = flip ? x - 7 : x + 7;
+  const outerX = flip ? x + 7 : x - 7;
+  if (expression === 'frustrated') {
+    ctx.beginPath();
+    ctx.moveTo(outerX, y - 12);
+    ctx.lineTo(innerX, y - 8.5);
+    ctx.stroke();
+  } else if (expression === 'focused') {
+    ctx.beginPath();
+    ctx.moveTo(outerX, y - 12.5);
+    ctx.lineTo(innerX, y - 11.5);
+    ctx.stroke();
+  } else if (expression === 'surprised') {
+    ctx.beginPath();
+    ctx.moveTo(x - 7, y - 17);
+    ctx.quadraticCurveTo(x, y - 20, x + 7, y - 16.5);
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(x - 7, y - 13);
+    ctx.quadraticCurveTo(x, y - 16.5, x + 7, y - 12.5);
+    ctx.stroke();
+  }
 }
 
 function drawAccessory(ctx, spec) {
@@ -567,8 +591,10 @@ function drawCap(ctx, spec) {
   ctx.fillText(spec.patch || 'NH', 60, 18.5);
 }
 
-/** The shared face: tapered jaw, cheek planes, sculpted features, rim light. */
-function drawFace(ctx, spec) {
+/** The shared face: tapered jaw, cheek planes, sculpted features, rim light.
+ * `expression` is one of 'confident' (smile), 'focused' (straight mouth), 'frustrated'
+ * (frown, sweat drop) or 'surprised' (open mouth) — the same base, four reads. */
+function drawFace(ctx, spec, expression = 'confident') {
   // Face: tapered jaw, cheek planes, a light plane down the centre.
   const face = ctx.createLinearGradient(36, 20, 84, 20);
   face.addColorStop(0, SKIN_SHADOW);
@@ -700,8 +726,8 @@ function drawFace(ctx, spec) {
   ctx.stroke();
 
   // Features.
-  drawEye(ctx, spec, 46, 54, false);
-  drawEye(ctx, spec, 74, 54, true);
+  drawEye(ctx, spec, 46, 54, false, expression);
+  drawEye(ctx, spec, 74, 54, true, expression);
   // Nose: a single soft shadow stroke.
   ctx.strokeStyle = 'rgba(180,120,80,0.7)';
   ctx.lineWidth = 1.4;
@@ -709,24 +735,65 @@ function drawFace(ctx, spec) {
   ctx.moveTo(60, 58);
   ctx.quadraticCurveTo(62, 64, 59, 66);
   ctx.stroke();
-  // Lips: a small composed smile with a vertical gradient.
-  const lips = ctx.createLinearGradient(52, 70, 68, 76);
-  lips.addColorStop(0, '#e0707f');
-  lips.addColorStop(1, '#a83a4a');
-  ctx.fillStyle = lips;
-  ctx.beginPath();
-  ctx.moveTo(52, 71);
-  ctx.quadraticCurveTo(60, 77, 68, 71);
-  ctx.quadraticCurveTo(60, 74, 52, 71);
-  ctx.closePath();
-  ctx.fill();
+  // Mouth, by expression.
+  if (expression === 'focused') {
+    // A straight, set line: race face.
+    ctx.strokeStyle = '#8a3a48';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(53, 73);
+    ctx.lineTo(67, 73);
+    ctx.stroke();
+  } else if (expression === 'frustrated') {
+    // A frown, and a sweat drop at the temple.
+    ctx.strokeStyle = '#8a3a48';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(52, 75);
+    ctx.quadraticCurveTo(60, 68, 68, 75);
+    ctx.stroke();
+    ctx.fillStyle = '#9fd8ff';
+    ctx.beginPath();
+    ctx.moveTo(88, 40);
+    ctx.quadraticCurveTo(93, 47, 88, 50);
+    ctx.quadraticCurveTo(83, 47, 88, 40);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(87, 46, 1.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (expression === 'surprised') {
+    // A small open mouth.
+    ctx.fillStyle = '#7a2a38';
+    ctx.beginPath();
+    ctx.ellipse(60, 73.5, 4.5, 5.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#c25a6a';
+    ctx.beginPath();
+    ctx.ellipse(60, 76, 2.6, 2.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Lips: a small composed smile with a vertical gradient.
+    const lips = ctx.createLinearGradient(52, 70, 68, 76);
+    lips.addColorStop(0, '#e0707f');
+    lips.addColorStop(1, '#a83a4a');
+    ctx.fillStyle = lips;
+    ctx.beginPath();
+    ctx.moveTo(52, 71);
+    ctx.quadraticCurveTo(60, 77, 68, 71);
+    ctx.quadraticCurveTo(60, 74, 52, 71);
+    ctx.closePath();
+    ctx.fill();
+  }
 }
 
 /**
  * Draw one portrait from a spec. (x, y) is the top-left of the 120x175 box; scale
  * scales it. `outfit` is 'ceremony' | 'racing' | 'control'; racing adds a team cap.
+ * `expression` is one of 'confident' | 'focused' | 'frustrated' | 'surprised'.
  */
-export function drawPersonPortrait(ctx, spec, x, y, scale = 1, timeMs = 0, outfit = 'ceremony') {
+export function drawPersonPortrait(ctx, spec, x, y, scale = 1, timeMs = 0, outfit = 'ceremony', expression = 'confident') {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(scale, scale);
@@ -746,7 +813,7 @@ export function drawPersonPortrait(ctx, spec, x, y, scale = 1, timeMs = 0, outfi
   ctx.quadraticCurveTo(68, 104, 63, 103);
   ctx.stroke();
 
-  drawFace(ctx, spec);
+  drawFace(ctx, spec, expression);
   if (outfit === 'racing') drawCap(ctx, spec);
   drawAccessory(ctx, spec);
   ctx.restore();
@@ -767,18 +834,18 @@ function queenSpec(queen) {
 }
 
 /** Draw one queen's portrait in ceremony wear. (x, y) is the top-left of the 120x175 box. */
-export function drawQueenPortrait(ctx, queen, x, y, scale = 1, timeMs = 0) {
-  drawPersonPortrait(ctx, queenSpec(queen), x, y, scale, timeMs, 'ceremony');
+export function drawQueenPortrait(ctx, queen, x, y, scale = 1, timeMs = 0, expression = 'confident') {
+  drawPersonPortrait(ctx, queenSpec(queen), x, y, scale, timeMs, 'ceremony', expression);
 }
 
 /** Draw one queen's portrait in her team racing suit, with a team cap. */
-export function drawQueenRacingPortrait(ctx, queen, x, y, scale = 1, timeMs = 0) {
+export function drawQueenRacingPortrait(ctx, queen, x, y, scale = 1, timeMs = 0, expression = 'confident') {
   const spec = queenSpec(queen);
   spec.outfit = queen.suitColor;
   spec.outfitDark = queen.suitDark;
   spec.accessory = 'none';
   spec.patch = queen.teamName.split(' ').map((w) => w[0]).join('');
-  drawPersonPortrait(ctx, spec, x, y, scale, timeMs, 'racing');
+  drawPersonPortrait(ctx, spec, x, y, scale, timeMs, 'racing', expression);
 }
 
 function driverSpec(driver, livery) {
@@ -796,12 +863,12 @@ function driverSpec(driver, livery) {
 }
 
 /** Draw one driver's bust portrait: racing suit, helmet under the arm. */
-export function drawDriverPortrait(ctx, driver, livery, x, y, scale = 1, timeMs = 0) {
-  drawPersonPortrait(ctx, driverSpec(driver, livery), x, y, scale, timeMs, 'racing');
+export function drawDriverPortrait(ctx, driver, livery, x, y, scale = 1, timeMs = 0, expression = 'confident') {
+  drawPersonPortrait(ctx, driverSpec(driver, livery), x, y, scale, timeMs, 'racing', expression);
 }
 
 /** Draw the race director's portrait: race-control blazer and headset. */
-export function drawDirectorPortrait(ctx, director, x, y, scale = 1, timeMs = 0) {
+export function drawDirectorPortrait(ctx, director, x, y, scale = 1, timeMs = 0, expression = 'confident') {
   const spec = {
     name: director.name,
     hair: director.look.hair,
@@ -813,7 +880,7 @@ export function drawDirectorPortrait(ctx, director, x, y, scale = 1, timeMs = 0)
     accessory: 'headset',
     patch: 'RC',
   };
-  drawPersonPortrait(ctx, spec, x, y, scale, timeMs, 'control');
+  drawPersonPortrait(ctx, spec, x, y, scale, timeMs, 'control', expression);
 }
 
 /** A name plate under a portrait: dark chip, name in white, role in gold. */

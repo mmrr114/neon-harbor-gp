@@ -6,6 +6,7 @@
 import { TOTAL_LAPS, TRACK_WIDTH } from './config.js';
 import { DRIVERS, ITEMS, ITEM_IDS, RACE_EVENTS, SKILLS } from './world.js';
 import { curvatureMax, pointAt, wrappedDelta } from './track.js';
+import { cutinSpec, triggerCutin } from './cutins.js';
 
 /** Item boxes sit on the racing line and respawn 8 s after being taken. */
 export const ITEM_BOX_DISTS = [700, 1500, 2300, 3100, 3900, 4700];
@@ -195,6 +196,11 @@ export function activateSkill(game, car) {
   if (driver.skill === 'iron-curtain') car.shield = true;
   const label = `${driver.short} — ${skill.name.toUpperCase()}!`;
   game.systems.skillBanner = { text: label, untilMs: game.race.clockMs + 2200 };
+  // The player's skill fires a portrait cut-in (focused face, signature line); a
+  // rival's stays a banner, so the screen never stacks cut-ins.
+  if (game.cutins && car === game.player) {
+    triggerCutin(game.cutins, cutinSpec('skill', car.liveryIndex), game.race.clockMs);
+  }
   return true;
 }
 
@@ -207,7 +213,9 @@ export function useItem(game, car) {
     car.boost = 1;
     car.itemBoostTimer = 2;
   } else if (id === 'oil') {
-    game.systems.oilSlicks.push({ x: car.x, y: car.y, untilMs: game.race.clockMs + OIL_SLICK_MS });
+    // The slick keeps the lap distance where it was dropped, so the chase view can
+    // place it ahead of the player without a nearest-sample search.
+    game.systems.oilSlicks.push({ x: car.x, y: car.y, dist: car.progress, untilMs: game.race.clockMs + OIL_SLICK_MS });
   } else if (id === 'aegis') {
     car.shield = true;
   } else if (id === 'magnet') {
@@ -221,6 +229,9 @@ export function useItem(game, car) {
     text: `${driver.short} USES ${ITEMS[id].name}`,
     untilMs: game.race.clockMs + 1800,
   };
+  if (game.cutins && car === game.player) {
+    triggerCutin(game.cutins, cutinSpec('itemUse', car.liveryIndex), game.race.clockMs);
+  }
   return true;
 }
 
@@ -284,6 +295,10 @@ export function updateSystems(game, dt) {
           game.systems.itemToast = { text: `${DRIVERS[car.liveryIndex].short} — AEGIS BLOCKS THE SLICK`, untilMs: now + 1800 };
         } else {
           car.spinTimer = SPIN_SECONDS;
+          // Spun out on a slick: the victim's portrait cut-in (frustrated face).
+          if (game.cutins && car === game.player) {
+            triggerCutin(game.cutins, cutinSpec('itemHit', car.liveryIndex), game.race.clockMs);
+          }
         }
       }
     }

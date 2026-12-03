@@ -9,6 +9,7 @@ import { createCar, stepCar } from './physics.js';
 import { createDriver, driveAI } from './ai.js';
 import { createRace, startRace, updateRace, computePositions } from './race.js';
 import { chooseEvent, computeMods, createSystems, updateSystems } from './systems.js';
+import { createCutins } from './cutins.js';
 import { createParticles, spawnBoostFlame, spawnDriftSmoke, spawnKerbSparks, spawnOffTrackDust } from './particles.js';
 
 export function createGame(seed) {
@@ -36,6 +37,11 @@ export function createGame(seed) {
     // One race variable per race, chosen deterministically from the seed.
     event: chooseEvent(rng),
     systems: null,
+    // Camera view: 'top' (v3 top-down) or 'chase' (v4 tail camera). The choice is the
+    // player's and persists across races; only the rendering changes.
+    view: 'top',
+    // In-race portrait cut-ins, one per notable moment (see cutins.js).
+    cutins: createCutins(),
     bestLapMs: readBestLap(),
     camera: { x: 1300, y: 900, zoom: 0.85 },
   };
@@ -99,6 +105,8 @@ export function stepGame(game, playerInput, dt) {
 export function resetGame(game) {
   startRace(game.race);
   game.systems = createSystems(game);
+  // A fresh race gets fresh cut-ins; the camera choice carries over.
+  game.cutins = createCutins();
   for (const car of game.cars) {
     car.skillCd = 0;
     car.skillActive = 0;

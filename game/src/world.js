@@ -255,6 +255,135 @@ export const QUEENS = [
   },
 ];
 
+/**
+ * Signature catchphrases （口上）: one verbal tic set per character, in English to match
+ * the game's UI language. Drivers get a line for each race moment — skill use, overtake,
+ * using an item, being hit by an item, victory, defeat and the final lap. Queens get
+ * ceremony, victory and surprise lines; the director gets an announcement per race
+ * variable plus final-lap and photo-finish calls. All lines are clean and public-safe.
+ * `lineFor(kind, index, event)` is the single lookup the cut-ins, speech chips and the
+ * LINES codex page all read from.
+ */
+export const EXPRESSIONS = ['confident', 'focused', 'frustrated', 'surprised'];
+
+export const DRIVER_LINES = [
+  {
+    skill: 'Second wind — watch me fly!',
+    overtake: 'Out of my way — harbour kid coming through!',
+    itemUse: 'Take this — harbour special!',
+    itemHit: 'Hey! That was dirty!',
+    victory: 'From last on the grid to first. The harbour knew.',
+    defeat: 'Not this time... but I will be back.',
+    finalLap: 'One more lap. Everything I have got.',
+  },
+  {
+    skill: 'Red mist — try to keep up.',
+    overtake: 'The apex is mine. It always was.',
+    itemUse: 'A blade cuts cleanest from behind.',
+    itemHit: 'You dare—? I will remember that.',
+    victory: 'Precision wins. As always.',
+    defeat: 'A loss is a lesson in disguise.',
+    finalLap: 'Final lap. No mistakes now.',
+  },
+  {
+    skill: 'Slipstream surge — catch me if you can!',
+    overtake: 'Drafted, passed, gone!',
+    itemUse: 'Surprise delivery!',
+    itemHit: 'Whoa—! Not cool!',
+    victory: 'Fastest off the line, fastest at the flag!',
+    defeat: 'So close... next time I launch harder.',
+    finalLap: 'Last lap — full send!',
+  },
+  {
+    skill: 'Apex ghost — you never saw me.',
+    overtake: 'Drifted past you like smoke.',
+    itemUse: 'A little gift from the Ember.',
+    itemHit: 'Oil?! Who drives like that?!',
+    victory: 'The Ember burns brightest at dusk.',
+    defeat: 'The drift betrayed me this time.',
+    finalLap: 'One lap left. Light it up.',
+  },
+  {
+    skill: 'Dive bomb — brake later, win bigger!',
+    overtake: 'I brake when I say so. Out of my way!',
+    itemUse: 'Catch this — if you can.',
+    itemHit: 'Tch. Cheap shot.',
+    victory: 'Late braking wins races. I told you so.',
+    defeat: 'Impossible... I will take it back next round.',
+    finalLap: 'Final lap — no lifting. Ever.',
+  },
+  {
+    skill: 'Boost bank — smooth is fast.',
+    overtake: 'A clean pass, as it should be.',
+    itemUse: 'A gentleman shares his gifts.',
+    itemHit: 'Hmph. Most unsporting.',
+    victory: 'Gold suits me. It always has.',
+    defeat: 'The standard slipped today. It will not again.',
+    finalLap: 'Final lap. Smooth hands, steady heart.',
+  },
+  {
+    skill: 'Iron curtain — nothing gets through.',
+    overtake: 'The mirror line holds. You were never passing.',
+    itemUse: 'A small courtesy, from behind.',
+    itemHit: 'How... inelegant.',
+    victory: 'Composure wins. It always does.',
+    defeat: 'The line broke. I will rebuild it.',
+    finalLap: 'Final lap. The mirror does not crack.',
+  },
+  {
+    skill: 'Tide surge — ride the water!',
+    overtake: 'The tide takes the lead now!',
+    itemUse: 'From the ferry lanes — with love!',
+    itemHit: 'Hey! Watch the spray!',
+    victory: 'The harbour cheers for its own!',
+    defeat: 'The tide goes out... and comes back.',
+    finalLap: 'Last lap — let the tide carry me!',
+  },
+];
+
+export const QUEEN_LINES = [
+  {
+    ceremony: 'Drivers, to your marks — the harbour is watching!',
+    victory: 'And the winner takes the harbour’s crown!',
+    surprise: 'Oh my — a photo finish!',
+  },
+  {
+    ceremony: 'The stage is set, the lights are warm — shine for us!',
+    victory: 'A trophy worthy of a coronation!',
+    surprise: 'By the stage lights — that was close!',
+  },
+  {
+    ceremony: 'The wreaths are woven. Race well, all of you.',
+    victory: 'A laurel for the swiftest — cut this morning.',
+    surprise: 'Oh! The wreath nearly slipped!',
+  },
+  {
+    ceremony: 'Sun’s down, gossip’s up — give the crowd a show!',
+    victory: 'The grid salutes you, champion!',
+    surprise: 'Well, well — the crowd got its money’s worth!',
+  },
+];
+
+export const DIRECTOR_LINES = {
+  rain: 'Race control: harbour rain from lap two. Mind the grip.',
+  wind: 'Race control: quay wind tonight. Hold your line on the sweep.',
+  clear: 'Race control: clear night. Fastest laps of the season.',
+  finalLap: 'Race control: final lap. All cars, keep it clean.',
+  photoFinish: 'Race control: photo finish — decided at the line.',
+};
+
+/**
+ * One lookup for every spoken line: kind 'driver' | 'queen' | 'director'.
+ * Drivers: skill, overtake, itemUse, itemHit, victory, defeat, finalLap.
+ * Queens: ceremony, victory, surprise. Director: rain, wind, clear, finalLap, photoFinish.
+ */
+export function lineFor(kind, index, event) {
+  if (kind === 'driver') return DRIVER_LINES[index]?.[event] ?? '';
+  if (kind === 'queen') return QUEEN_LINES[index]?.[event] ?? '';
+  if (kind === 'director') return DIRECTOR_LINES[event] ?? '';
+  return '';
+}
+
 export function teamOf(driverIndex) {
   return TEAMS.find((t) => t.drivers.includes(driverIndex));
 }

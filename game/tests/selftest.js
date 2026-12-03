@@ -36,10 +36,10 @@ export async function runSelfTest(h) {
     if (h.getScreen() !== 'title') fail(`expected title, got ${h.getScreen()}`);
     await frames(3);
     // The paddock codex: open it, walk every tab (teams, queens, team presentation,
-    // traits & items, circuit), come back.
+    // traits & items, circuit, lines), come back.
     h.dispatchKey('KeyC');
     await waitScreen('codex', 'codex');
-    for (let t = 0; t < 4; t += 1) {
+    for (let t = 0; t < 5; t += 1) {
       h.dispatchKey('ArrowRight');
       await frames(3);
       // A bare keydown stays held: release it, or the player would steer right forever.
@@ -55,6 +55,18 @@ export async function runSelfTest(h) {
     h.dispatchKey('Enter');
     await waitScreen('countdown', 'countdown');
     await waitScreen('race', 'race start (countdown is 3.6 s of game time)');
+    // Let the first race step settle the grid positions: the centreline projection
+    // nudges totalDist by a fraction of a pixel on step one (pre-existing v3
+    // behaviour — the car itself never moves), so read the baseline after it.
+    await frames(3);
+    // The chase camera: C toggles to the tail view and back, and the race underneath
+    // keeps running — same positions, same clock.
+    const distBefore = h.game.player.totalDist;
+    h.dispatchKey('KeyC');
+    await waitFor(() => h.getView() === 'chase', 60, 'chase view toggle');
+    if (Math.abs(h.game.player.totalDist - distBefore) > 1) fail(`toggling the camera moved a car (${distBefore} -> ${h.game.player.totalDist})`);
+    h.dispatchKey('KeyC');
+    await waitFor(() => h.getView() === 'top', 60, 'top-down view toggle');
     // Drive: hold the throttle until the player crosses the line, then check it is moving.
     h.dispatchKey('ArrowUp', 'keydown');
     await waitFor(() => h.game.player.totalDist > 100, 400, 'player to cross the line');
@@ -78,10 +90,13 @@ export async function runSelfTest(h) {
     await waitFor(() => h.game.race.clockMs > t1 + 500, 200, 'half a second of boost');
     h.dispatchKey('ShiftLeft', 'keyup');
     h.dispatchKey('ArrowUp', 'keyup');
-    // Skill: F fires the player's special skill; the timer must run.
+    // Skill: F fires the player's special skill; the timer must run, and the
+    // portrait cut-in must show with the driver's line.
     h.dispatchKey('KeyF');
     await frames(3);
     if (!(h.game.player.skillActive > 0)) fail('skill did not fire on F');
+    if (!h.game.cutins.current) fail('no cut-in on skill fire');
+    if (!h.game.cutins.current.line || h.game.cutins.current.line.length < 10) fail('cut-in has no line');
     // Item: hand the player a boost canister, use it with E, the slot must empty.
     h.game.player.item = 'boost';
     h.game.player.boost = 0.2;
@@ -105,8 +120,8 @@ export async function runSelfTest(h) {
     h.dispatchKey('Enter');
     await waitScreen('title', 'title after results');
     if (window.__gameErrors.length > 0) fail(`runtime errors: ${window.__gameErrors.join('; ')}`);
-    window.__selftestResult = 'PASS: title>codex(5 tabs)>title>overview>grid>countdown>race>pause>race skill+item>results>title, 8 standings, 0 errors';
-    status.textContent = 'SELFTEST PASS: title>codex(5 tabs)>title>overview>grid>countdown>race>pause>race skill+item>results>title, 8 standings, 0 errors';
+    window.__selftestResult = 'PASS: title>codex(6 tabs)>title>overview>grid>countdown>race(chase toggle)>pause>race skill+cut-in+item>results>title, 8 standings, 0 errors';
+    status.textContent = 'SELFTEST PASS: title>codex(6 tabs)>title>overview>grid>countdown>race(chase toggle)>pause>race skill+cut-in+item>results>title, 8 standings, 0 errors';
     document.title = 'SELFTEST PASS';
   } catch (err) {
     if (!document.title.startsWith('SELFTEST FAIL')) {
