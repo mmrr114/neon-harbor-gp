@@ -213,6 +213,118 @@ export const DIRECTOR = {
 };
 
 /**
+ * The league's live commentator: Riko Tachibana, "the voice of the Neon Coast
+ * League" — an adult female broadcast commentator in a glamorous fully-covering
+ * broadcast outfit (deep magenta jacket, gold trim, broadcast headset and mic).
+ * She calls every race live from the booth: the pre-race intro, every overtake,
+ * drift, item and incident as it happens, and presents the podium at the flag.
+ */
+export const COMMENTATOR = {
+  name: 'Riko Tachibana', short: 'RIKO', age: 29, role: 'Live Commentator',
+  bio: 'The voice of the Neon Coast League. Former pit-lane reporter, now the booth — she has called every Harbour GP since Season 1 and never once lost her voice mid-race.',
+  look: { hair: '#2b1e33', hairDark: '#160f1a', hairStyle: 'long', eye: '#c22e6e' },
+  outfit: '#8b2a5c', outfitDark: '#4a1533',
+  catchphrases: [
+    'And the harbour holds its breath!',
+    'You heard it here first — live from the Neon Coast!',
+    'What a night on the coast!',
+  ],
+};
+
+/**
+ * Riko's five expression variants, by broadcast moment: bright smile (neutral),
+ * excited (big moments), surprised (incidents and item hits), intense (final lap
+ * and close battles), celebrating (finish and podium). The painter reads them as
+ * 'confident' | 'excited' | 'surprised' | 'focused' | 'celebrating' — see queens.js.
+ */
+export const COMMENTATOR_EXPRESSIONS = ['neutral', 'excited', 'surprised', 'intense', 'celebrating'];
+
+/** The painter expression behind each of Riko's five broadcast expressions. */
+export function commentatorPainterExpression(expression) {
+  if (expression === 'neutral') return 'confident';
+  if (expression === 'intense') return 'focused';
+  return expression;
+}
+
+/**
+ * Riko's live commentary lines: 2–3 punchy broadcast-English variants per race
+ * event, chosen by the seeded RNG. `commentaryLine(type, rng)` is the single
+ * lookup; the event stream that drives it lives in commentary.js.
+ */
+export const COMMENTATOR_LINES = {
+  start: [
+    'AND WE\u2019RE OFF! Eight cars, one harbour — and Ren Kaito charging from the back!',
+    'Lights out at the Neon Coast — the harbour roars as the field charges in!',
+    'Green light, green light! The Season 3 showcase is UNDERWAY!',
+  ],
+  overtake: [
+    'Ren slices past — what a move! The harbour crowd is on its feet!',
+    'There it is! Ren takes the place — clean, clinical, beautiful!',
+    'Overtake! Ren climbs another spot — the rookie means business tonight!',
+  ],
+  positionLoss: [
+    'Oh no — Ren loses the place! The pack swallows him whole!',
+    'A place slips away from Ren — he\u2019ll want that one back, fast!',
+  ],
+  drift: [
+    'Look at that drift! Ren holds the slide — the boost meter loves it!',
+    'Drift chain building — Ren is painting the asphalt out there!',
+  ],
+  itemPickup: [
+    'Ren grabs an item box — what\u2019s in the slot tonight?',
+    'Item secured! Ren has something up his sleeve now.',
+  ],
+  itemUse: [
+    'Ren fires the item — the crowd gasps!',
+    'There goes the item! Ren plays his hand!',
+  ],
+  skill: [
+    'Second Wind! Ren digs deep — the rookie\u2019s signature move!',
+    'Skill unleashed! Ren is flying down the straight!',
+  ],
+  incident: [
+    'Spun around! A rival\u2019s race just came undone at the corner!',
+    'Chaos on the circuit! Someone\u2019s night just got harder!',
+    'Oh! A spin! The field scatters like startled gulls!',
+  ],
+  sector: [
+    'Sector one done — Ren through the first split, steady as she goes.',
+    'Through the sector — Ren keeps the rhythm, lap after lap.',
+  ],
+  sectorBest: [
+    'Sector best! Ren is quicker than his best lap — the pace is real!',
+    'Green sector! Ren is up on his best — keep pushing!',
+  ],
+  lap: [
+    'Lap two begins — Ren settles in for the middle stint.',
+    'Another lap in the books — the harbour night rolls on.',
+  ],
+  finalLap: [
+    'FINAL LAP! Everything on the line now — hold nothing back!',
+    'One lap to glory! This is what the whole night was for!',
+  ],
+  finish: [
+    'And across the line! What a race at the Neon Coast!',
+    'Checkered flag! The harbour has its hero tonight!',
+  ],
+  intro: [
+    'Welcome to the Neon Coast League — I\u2019m Riko Tachibana, and tonight the harbour belongs to the brave!',
+  ],
+  podium: [
+    'What a night on the coast — I\u2019m Riko Tachibana, and the harbour will remember this one!',
+  ],
+};
+
+/** The commentary event types Riko can call, in broadcast order. */
+export const COMMENTARY_TYPES = Object.keys(COMMENTATOR_LINES);
+
+/** One lookup for a commentary line: the event type and a seeded RNG pick the variant. */
+export function commentaryLine(type, rng) {
+  const lines = COMMENTATOR_LINES[type] || COMMENTATOR_LINES.intro;
+  return lines[Math.floor((rng ? rng() : Math.random()) * lines.length)];
+}
+
+/**
  * The Harbour Lights — the event's official ceremony team: four named adult women
  * who present the grid, the flag and the podium. `age` is recorded so the adult-only
  * line is checkable in the tests. Outfits are glamorous racing-team ceremony wear

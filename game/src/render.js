@@ -9,9 +9,11 @@
 import { CAR, GAME_TITLE, LIVERIES, PALETTE, FONT, TOTAL_LAPS, TRACK_WIDTH, VIEW, WORLD } from './config.js';
 import { formatClock, formatTime } from './race.js';
 import { buildTrack, pointAt } from './track.js';
-import { DIRECTOR, DRIVERS, ITEMS, LEAGUE, QUEENS, RACE_EVENTS, RESERVE_DRIVERS, TEAMS, lineFor, skillOf, traitOf } from './world.js';
-import { VENUES, bestLapKeyFor, dressingLateral } from './venues.js';
-import { drawDirectorPortrait, drawDriverPortrait, drawLaurel, drawQueenPlate, drawQueenPortrait, drawQueenRacingPortrait } from './queens.js';
+import { DIRECTOR, DRIVERS, ITEMS, LEAGUE, QUEENS, RACE_EVENTS, RESERVE_DRIVERS, TEAMS, COMMENTATOR, COMMENTATOR_LINES, lineFor, skillOf, traitOf } from './world.js';
+import { VENUES, bestLapKeyFor, dressingLateral, zoneColorAt } from './venues.js';
+import { drawCommentatorPortrait, drawDirectorPortrait, drawDriverPortrait, drawLaurel, drawQueenPlate, drawQueenPortrait, drawQueenRacingPortrait } from './queens.js';
+import { activeCommentary } from './commentary.js';
+import { beamAngle, gullPositions, trafficLightColor, trafficLightState, trainPhase } from './scenery.js';
 import { rainActive, windGust } from './systems.js';
 import { CHASE_CENTER_X, CHASE_DRAW_DIST, CHASE_HORIZON, VIEW_CHASE, chaseBoxesAhead, chaseCarsAhead, chaseObjects, chaseSlicksAhead, chaseStrips, dashboardValues, projectChase } from './chase.js';
 import { activeCutin, cutinSlideIn } from './cutins.js';
@@ -28,7 +30,7 @@ export const SCREEN_RACE = 'race';
 export const SCREEN_PAUSED = 'paused';
 export const SCREEN_RESULTS = 'results';
 
-export const CODEX_TABS = ['TEAMS & DRIVERS', 'RACE QUEENS', 'TEAM PRESENTATION', 'TRAITS & ITEMS', 'THE CIRCUIT', 'LINES'];
+export const CODEX_TABS = ['TEAMS & DRIVERS', 'RACE QUEENS', 'TEAM PRESENTATION', 'TRAITS & ITEMS', 'THE CIRCUIT', 'LINES', 'LIVE COMMENTARY'];
 
 function ordinal(n) {
   return n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`;
@@ -123,8 +125,9 @@ function drawPalm(ctx, x, y, scale, angle = 0) {
   ctx.restore();
 }
 
-/** A lighthouse: striped tower, gallery and a sweeping beam. */
-function drawLighthouse(ctx, x, y, scale) {
+/** A lighthouse: striped tower, gallery and a lamp. The beam itself is drawn live
+ * (it sweeps — see drawLiveScenery), so the bake skips it unless `beam` is set. */
+function drawLighthouse(ctx, x, y, scale, beam = false) {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(scale, scale);
@@ -145,14 +148,17 @@ function drawLighthouse(ctx, x, y, scale) {
   ctx.beginPath();
   ctx.arc(0, -82, 5, 0, Math.PI * 2);
   ctx.fill();
-  // The beam sweeps out over the sea.
-  ctx.fillStyle = 'rgba(255, 233, 168, 0.10)';
-  ctx.beginPath();
-  ctx.moveTo(0, -82);
-  ctx.lineTo(-70, -100);
-  ctx.lineTo(-70, -62);
-  ctx.closePath();
-  ctx.fill();
+  if (beam) {
+    // A fixed beam, for the chase view's small sprite only — the top-down view
+    // draws the sweeping beam live.
+    ctx.fillStyle = 'rgba(255, 233, 168, 0.10)';
+    ctx.beginPath();
+    ctx.moveTo(0, -82);
+    ctx.lineTo(-70, -100);
+    ctx.lineTo(-70, -62);
+    ctx.closePath();
+    ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -179,8 +185,9 @@ function drawTower(ctx, x, y, w, h, rng) {
   ctx.fill();
 }
 
-/** An elevated rail line: track on pillars with a little train, drawn along `angle`. */
-function drawRailLine(ctx, x, y, length, angle) {
+/** An elevated rail line: track on pillars. The train itself is drawn live (it
+ * slides along the line — see drawLiveScenery), so the bake skips it unless set. */
+function drawRailLine(ctx, x, y, length, angle, withTrain = false) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
@@ -198,13 +205,31 @@ function drawRailLine(ctx, x, y, length, angle) {
     ctx.lineTo(px, 26);
     ctx.stroke();
   }
-  // The train: three lit cars on the line.
+  if (withTrain) {
+    // Three lit cars on the line, at the rail's centre.
+    const trainColors = ['#19d3ff', '#ff2e88', '#f2c94c'];
+    for (let c = 0; c < 3; c += 1) {
+      ctx.fillStyle = trainColors[c];
+      ctx.fillRect(-length / 2 + 60 + c * 34, -12, 30, 12);
+      ctx.fillStyle = 'rgba(255, 233, 168, 0.9)';
+      ctx.fillRect(-length / 2 + 64 + c * 34, -9, 22, 4);
+    }
+  }
+  ctx.restore();
+}
+
+/** The train on its rail line, at phase 0..1 along the line (world coords). */
+function drawTrain(ctx, x, y, length, angle, phase) {
   const trainColors = ['#19d3ff', '#ff2e88', '#f2c94c'];
+  const centre = (phase - 0.5) * (length - 110);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
   for (let c = 0; c < 3; c += 1) {
     ctx.fillStyle = trainColors[c];
-    ctx.fillRect(-length / 2 + 60 + c * 34, -12, 30, 12);
+    ctx.fillRect(centre - 51 + c * 34, -12, 30, 12);
     ctx.fillStyle = 'rgba(255, 233, 168, 0.9)';
-    ctx.fillRect(-length / 2 + 64 + c * 34, -9, 22, 4);
+    ctx.fillRect(centre - 47 + c * 34, -9, 22, 4);
   }
   ctx.restore();
 }
@@ -247,6 +272,406 @@ function drawPier(ctx, x, y, angle, length) {
   ctx.fillStyle = '#3a2f22';
   for (let px = -length / 2 + 6; px < length / 2; px += 22) {
     ctx.fillRect(px - 2, -12, 4, 24);
+  }
+  ctx.restore();
+}
+
+/** A glowing vending machine: dark body, lit front, neon glow. */
+function drawVendingMachine(ctx, x, y, angle) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.shadowColor = '#19d3ff';
+  ctx.shadowBlur = 12;
+  ctx.fillStyle = '#141821';
+  ctx.fillRect(-12, -18, 24, 36);
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#19d3ff';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(-12, -18, 24, 36);
+  ctx.fillStyle = 'rgba(25, 211, 255, 0.75)';
+  ctx.fillRect(-8, -14, 16, 18);
+  ctx.fillStyle = '#f2c94c';
+  ctx.fillRect(-8, 8, 16, 4);
+  ctx.restore();
+}
+
+/** A stack of three tyres with a painted ring. */
+function drawTyreStack(ctx, x, y) {
+  for (let k = 0; k < 3; k += 1) {
+    const ox = (k - 1) * 13;
+    ctx.fillStyle = '#15181f';
+    ctx.beginPath();
+    ctx.arc(x + ox, y, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = k % 2 === 0 ? '#e5484d' : '#f5f2e8';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+}
+
+/** A line of four traffic cones. */
+function drawCones(ctx, x, y, angle) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  for (let k = 0; k < 4; k += 1) {
+    const cx = -30 + k * 20;
+    ctx.fillStyle = '#ff7a00';
+    ctx.beginPath();
+    ctx.moveTo(cx, -8);
+    ctx.lineTo(cx + 5, 6);
+    ctx.lineTo(cx - 5, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#f5f2e8';
+    ctx.fillRect(cx - 3, -2, 6, 3);
+  }
+  ctx.restore();
+}
+
+/** String lights along the pier: two posts and a sagging line of warm bulbs. */
+function drawStringLights(ctx, x, y, angle) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.strokeStyle = '#3a2f22';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-60, 0);
+  ctx.lineTo(-60, -26);
+  ctx.moveTo(60, 0);
+  ctx.lineTo(60, -26);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(242, 201, 76, 0.6)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(-60, -26);
+  ctx.quadraticCurveTo(0, -6, 60, -26);
+  ctx.stroke();
+  ctx.fillStyle = '#ffe9a8';
+  for (let k = 0; k <= 8; k += 1) {
+    const t = k / 8;
+    const bx = -60 + t * 120;
+    const by = -26 + Math.sin(t * Math.PI) * 20;
+    ctx.beginPath();
+    ctx.arc(bx, by, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** A moored boat with lights: hull, cabin, mast and a warm lamp. */
+function drawBoat(ctx, x, y, angle) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.fillStyle = '#e8e6da';
+  ctx.beginPath();
+  ctx.moveTo(-26, 0);
+  ctx.lineTo(26, 0);
+  ctx.lineTo(18, 12);
+  ctx.lineTo(-18, 12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#3f7fb5';
+  ctx.fillRect(-10, -10, 20, 10);
+  ctx.fillStyle = 'rgba(255, 233, 168, 0.9)';
+  ctx.fillRect(-7, -8, 5, 5);
+  ctx.fillRect(2, -8, 5, 5);
+  ctx.strokeStyle = '#3a2f22';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, -10);
+  ctx.lineTo(0, -30);
+  ctx.stroke();
+  ctx.fillStyle = '#ffe9a8';
+  ctx.beginPath();
+  ctx.arc(0, -32, 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/** A warehouse front: big door, sign stripe and a lamp. */
+function drawWarehouse(ctx, x, y, angle) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.fillStyle = '#232838';
+  ctx.fillRect(-50, -26, 100, 52);
+  ctx.strokeStyle = '#39415a';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(-50, -26, 100, 52);
+  ctx.fillStyle = '#d8a03c';
+  ctx.fillRect(-50, -26, 100, 8);
+  ctx.fillStyle = '#141821';
+  ctx.fillRect(-18, -6, 36, 32);
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+  ctx.lineWidth = 1;
+  for (let lx = -14; lx <= 14; lx += 7) {
+    ctx.beginPath();
+    ctx.moveTo(lx, -6);
+    ctx.lineTo(lx, 26);
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#ffe9a8';
+  ctx.fillRect(-46, -18, 8, 6);
+  ctx.fillRect(38, -18, 8, 6);
+  ctx.restore();
+}
+
+/** A beach umbrella: pole and a striped canopy. */
+function drawUmbrella(ctx, x, y, color) {
+  ctx.strokeStyle = '#5a4632';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x, y - 26);
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x - 22, y - 22);
+  ctx.quadraticCurveTo(x, y - 42, x + 22, y - 22);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#f5f2e8';
+  ctx.beginPath();
+  ctx.moveTo(x - 7, y - 22);
+  ctx.quadraticCurveTo(x, y - 38, x + 7, y - 22);
+  ctx.closePath();
+  ctx.fill();
+}
+
+/** A beach hut: walls, thatch roof and a door. */
+function drawHut(ctx, x, y) {
+  ctx.fillStyle = '#8a6f52';
+  ctx.fillRect(x - 18, y - 14, 36, 28);
+  ctx.fillStyle = '#c9a86a';
+  ctx.beginPath();
+  ctx.moveTo(x - 24, y - 12);
+  ctx.lineTo(x, y - 32);
+  ctx.lineTo(x + 24, y - 12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#3a2f22';
+  ctx.fillRect(x - 5, y - 2, 10, 16);
+}
+
+/** A boardwalk: planks laid across the sand. */
+function drawBoardwalk(ctx, x, y, angle) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.fillStyle = '#5a4632';
+  ctx.fillRect(-70, -12, 140, 24);
+  ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+  ctx.lineWidth = 1;
+  for (let px = -70 + 10; px < 70; px += 14) {
+    ctx.beginPath();
+    ctx.moveTo(px, -12);
+    ctx.lineTo(px, 12);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** An ice-cream stand: striped awning, counter and a sign board. */
+function drawIceCreamStand(ctx, x, y, angle) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.fillStyle = '#ff9ecf';
+  ctx.beginPath();
+  ctx.moveTo(-24, -8);
+  ctx.lineTo(24, -8);
+  ctx.lineTo(18, -22);
+  ctx.lineTo(-18, -22);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#f5f2e8';
+  for (let k = 0; k < 4; k += 1) {
+    ctx.fillRect(-22 + k * 12, -20, 6, 12);
+  }
+  ctx.fillStyle = '#141821';
+  ctx.fillRect(-22, -8, 44, 16);
+  ctx.fillStyle = 'rgba(255, 233, 168, 0.85)';
+  ctx.fillRect(-16, -4, 32, 8);
+  ctx.restore();
+}
+
+/** A beach flag: pole and a triangular pennant. */
+function drawBeachFlag(ctx, x, y, color) {
+  ctx.strokeStyle = '#3a2f22';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x, y - 34);
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x, y - 34);
+  ctx.lineTo(x + 18, y - 28);
+  ctx.lineTo(x, y - 22);
+  ctx.closePath();
+  ctx.fill();
+}
+
+/** A shopfront: lit sign, awning and a glowing window. */
+function drawShopfront(ctx, x, y, angle, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.fillStyle = '#1b1e33';
+  ctx.fillRect(-34, -30, 68, 52);
+  ctx.strokeStyle = '#39415a';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(-34, -30, 68, 52);
+  ctx.save();
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = '#0b1020';
+  ctx.fillRect(-30, -28, 60, 12);
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = color;
+  ctx.font = `800 9px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SHOP', 0, -22);
+  ctx.restore();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(-32, -12);
+  ctx.lineTo(32, -12);
+  ctx.lineTo(26, -22);
+  ctx.lineTo(-26, -22);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 233, 168, 0.85)';
+  ctx.fillRect(-28, -8, 56, 22);
+  ctx.restore();
+}
+
+/** A crosswalk: white stripes painted across the road. */
+function drawCrosswalk(ctx, x, y, angle) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.fillStyle = 'rgba(245, 242, 232, 0.55)';
+  for (let k = -4; k <= 4; k += 1) {
+    ctx.fillRect(k * 18 - 6, -TRACK_WIDTH / 2 + 8, 12, TRACK_WIDTH - 16);
+  }
+  ctx.restore();
+}
+
+/** A traffic-light pole and housing; the lit colour is drawn live. */
+function drawTrafficLightPole(ctx, x, y, angle) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.strokeStyle = '#39415a';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(0, -52);
+  ctx.stroke();
+  ctx.fillStyle = '#141821';
+  ctx.fillRect(-7, -78, 14, 28);
+  ctx.fillStyle = '#2a2f3d';
+  ctx.beginPath();
+  ctx.arc(0, -71, 4, 0, Math.PI * 2);
+  ctx.arc(0, -62, 4, 0, Math.PI * 2);
+  ctx.arc(0, -53, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/** A banner strung across the street: two posts and a sagging band. */
+function drawBannerAcross(ctx, x, y, angle, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.strokeStyle = '#39415a';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-TRACK_WIDTH / 2 - 10, 0);
+  ctx.lineTo(-TRACK_WIDTH / 2 - 10, -46);
+  ctx.moveTo(TRACK_WIDTH / 2 + 10, 0);
+  ctx.lineTo(TRACK_WIDTH / 2 + 10, -46);
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(-TRACK_WIDTH / 2 - 10, -46);
+  ctx.quadraticCurveTo(0, -30, TRACK_WIDTH / 2 + 10, -46);
+  ctx.lineTo(TRACK_WIDTH / 2 + 10, -32);
+  ctx.quadraticCurveTo(0, -16, -TRACK_WIDTH / 2 - 10, -32);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.font = `800 10px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('NEON COAST LEAGUE', 0, -36);
+  ctx.restore();
+}
+
+/** A plaza fountain: stone basin, water and a spray. */
+function drawFountain(ctx, x, y) {
+  ctx.fillStyle = '#39415a';
+  ctx.beginPath();
+  ctx.arc(x, y, 30, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#19d3ff';
+  ctx.globalAlpha = 0.75;
+  ctx.beginPath();
+  ctx.arc(x, y, 24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#39415a';
+  ctx.beginPath();
+  ctx.arc(x, y, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(190, 225, 255, 0.7)';
+  ctx.lineWidth = 1.5;
+  for (let k = 0; k < 6; k += 1) {
+    const a = (k / 6) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 6);
+    ctx.quadraticCurveTo(x + Math.cos(a) * 10, y - 16, x + Math.cos(a) * 18, y - 4);
+    ctx.stroke();
+  }
+}
+
+/** A distance marker: a post and a board with the lap distance. */
+function drawMarker(ctx, x, y, label) {
+  ctx.strokeStyle = '#3a3f4a';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x, y - 26);
+  ctx.stroke();
+  ctx.fillStyle = '#0b1020';
+  ctx.fillRect(x - 18, y - 42, 36, 18);
+  ctx.strokeStyle = '#f2c94c';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x - 18, y - 42, 36, 18);
+  ctx.fillStyle = '#f5f2e8';
+  ctx.font = `800 10px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, x, y - 32);
+}
+
+/** A sponsor-coloured roadside barrier: striped blocks. */
+function drawBarrier(ctx, x, y, angle, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  for (let k = 0; k < 3; k += 1) {
+    ctx.fillStyle = k % 2 === 0 ? color : '#f5f2e8';
+    ctx.fillRect(-33 + k * 22, -6, 20, 12);
+    ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(-33 + k * 22, -6, 20, 12);
   }
   ctx.restore();
 }
@@ -811,14 +1236,53 @@ export function createRenderer(canvas, game, rng) {
       drawMarketStall(t, x - 30, y, angle, '#ff2e88');
       drawMarketStall(t, x + 30, y, angle, '#19d3ff');
     } else if (item.kind === 'rail') {
-      // The elevated rail line crosses the track here, on pillars, with a train.
+      // The elevated rail line crosses the track here, on pillars; the train is
+      // drawn live so it slides along the line (see drawLiveScenery).
       drawRailLine(t, x, y, 420, angle + Math.PI / 2);
     } else if (item.kind === 'pier') {
       drawPier(t, x, y, angle + Math.PI / 2, 180);
     } else if (item.kind === 'building') {
       drawTower(t, x, y, 120, 90, rng);
+    } else if (item.kind === 'vending') {
+      drawVendingMachine(t, x, y, angle);
+    } else if (item.kind === 'tyres') {
+      drawTyreStack(t, x, y);
+    } else if (item.kind === 'cones') {
+      drawCones(t, x, y, angle);
+    } else if (item.kind === 'stringlights') {
+      drawStringLights(t, x, y, angle);
+    } else if (item.kind === 'boat') {
+      drawBoat(t, x, y, angle);
+    } else if (item.kind === 'warehouse') {
+      drawWarehouse(t, x, y, angle);
+    } else if (item.kind === 'umbrella') {
+      drawUmbrella(t, x, y, ['#ff2e88', '#19d3ff', '#f2c94c'][Math.floor(rng() * 3)]);
+    } else if (item.kind === 'hut') {
+      drawHut(t, x, y);
+    } else if (item.kind === 'boardwalk') {
+      drawBoardwalk(t, x, y, angle);
+    } else if (item.kind === 'icecream') {
+      drawIceCreamStand(t, x, y, angle);
+    } else if (item.kind === 'beachflag') {
+      drawBeachFlag(t, x, y, ['#ff2e88', '#f2c94c', '#19d3ff'][Math.floor(rng() * 3)]);
+    } else if (item.kind === 'shopfront') {
+      drawShopfront(t, x, y, angle, item.color || '#ff2e88');
+    } else if (item.kind === 'stall') {
+      drawMarketStall(t, x, y, angle, item.color || '#ff7a00');
+    } else if (item.kind === 'crosswalk') {
+      drawCrosswalk(t, x, y, angle);
+    } else if (item.kind === 'trafficlight') {
+      drawTrafficLightPole(t, x, y, angle);
+    } else if (item.kind === 'banner') {
+      drawBannerAcross(t, x, y, angle, item.color || '#ff2e88');
+    } else if (item.kind === 'fountain') {
+      drawFountain(t, x, y);
+    } else if (item.kind === 'marker') {
+      drawMarker(t, x, y, item.label || '');
+    } else if (item.kind === 'barrier') {
+      drawBarrier(t, x, y, angle, item.color || '#f2c94c');
     }
-    // 'fans' are drawn live (they wave), not baked.
+    // 'fans' and 'gulls' are drawn live (they wave and drift), not baked.
   }
   // Corner NAME plates: a signed board beside the track and the name painted on
   // the asphalt at the approach, so every corner reads at a glance.
@@ -856,10 +1320,19 @@ export function createRenderer(canvas, game, rng) {
   }
 
   // ---- Minimap (from the venue's own bounding box) --------------------------
+  // A rich mini-map, not a bare line: a venue gradient backdrop with a hint of the
+  // place (sea, city blocks or basin), the route as a ribbon coloured by themed
+  // zone, landmark dots at signature spots and the gold start marker. The
+  // track-select cards and the in-race HUD both draw this same canvas.
   const miniCanvas = document.createElement('canvas');
   miniCanvas.width = 200;
   miniCanvas.height = 140;
   const m = miniCanvas.getContext('2d');
+  const mapGrad = m.createLinearGradient(0, 0, 200, 140);
+  mapGrad.addColorStop(0, venue.mapGradient[0]);
+  mapGrad.addColorStop(1, venue.mapGradient[1]);
+  m.fillStyle = mapGrad;
+  m.fillRect(0, 0, 200, 140);
   let bbMinX = Infinity;
   let bbMaxX = -Infinity;
   let bbMinY = Infinity;
@@ -875,17 +1348,51 @@ export function createRenderer(canvas, game, rng) {
   const miniOX = (200 - (bbMaxX - bbMinX + pad * 2) * miniScale) / 2;
   const miniOY = (140 - (bbMaxY - bbMinY + pad * 2) * miniScale) / 2;
   const toMini = (x, y) => [miniOX + (x - bbMinX + pad) * miniScale, miniOY + (y - bbMinY + pad) * miniScale];
-  m.strokeStyle = '#e8e6da';
+  // A hint of the place behind the route: the sea band at the Quay, city blocks in
+  // the District, the harbour basin on the Loop.
+  if (venue.mapDecor === 'sea') {
+    m.fillStyle = 'rgba(25, 211, 255, 0.16)';
+    m.fillRect(0, 0, 34, 140);
+    m.fillStyle = 'rgba(255, 196, 107, 0.25)';
+    m.fillRect(34, 0, 4, 140);
+  } else if (venue.mapDecor === 'city') {
+    m.fillStyle = 'rgba(255, 255, 255, 0.05)';
+    for (let i = 0; i < 8; i += 1) {
+      m.fillRect(12 + (i % 4) * 46, 10 + Math.floor(i / 4) * 110, 34, 18);
+    }
+  } else if (venue.mapDecor === 'basin') {
+    m.fillStyle = 'rgba(25, 211, 255, 0.14)';
+    roundRect(m, 6, 62, 30, 52, 8);
+    m.fill();
+  }
+  // The route, segment by segment, coloured by themed zone.
+  const L = track.totalLength;
   m.lineWidth = 3;
   m.lineJoin = 'round';
-  m.beginPath();
-  samples.forEach((s, i) => {
-    const [mx, my] = toMini(s.x, s.y);
-    if (i === 0) m.moveTo(mx, my);
-    else m.lineTo(mx, my);
-  });
-  m.closePath();
-  m.stroke();
+  m.lineCap = 'round';
+  for (let i = 0; i < samples.length; i += 1) {
+    const s0 = samples[i];
+    const s1 = samples[(i + 1) % samples.length];
+    m.strokeStyle = zoneColorAt(venue, s0.dist / L);
+    m.beginPath();
+    const [x0, y0] = toMini(s0.x, s0.y);
+    const [x1, y1] = toMini(s1.x, s1.y);
+    m.moveTo(x0, y0);
+    m.lineTo(x1, y1);
+    m.stroke();
+  }
+  // Landmark dots at the signature spots.
+  for (const landmark of venue.landmarks) {
+    const p = pointAt(track, L * landmark.frac);
+    const [lx, ly] = toMini(p.x, p.y);
+    m.fillStyle = landmark.color;
+    m.beginPath();
+    m.arc(lx, ly, 3.5, 0, Math.PI * 2);
+    m.fill();
+    m.strokeStyle = 'rgba(255,255,255,0.85)';
+    m.lineWidth = 1;
+    m.stroke();
+  }
   {
     const [sx, sy] = toMini(samples[0].x, samples[0].y);
     m.fillStyle = P.gold;
@@ -1213,6 +1720,75 @@ export function createRenderer(canvas, game, rng) {
     ctx.restore();
   }
 
+  /** Animated street scenery, drawn live over the baked statics (world coords):
+   * the Volt District train sliding along its rail line, the Sunset Quay
+   * lighthouse beam sweeping, the District traffic lights cycling, and gulls
+   * drifting over the beach. All phase-based on the wall clock, so they cost
+   * a handful of pointAt calls a frame. */
+  function drawLiveScenery(game, nowMs) {
+    const track = game.track;
+    const venue = game.venue;
+    const L = track.totalLength;
+    for (const item of venue.dressing) {
+      const p = pointAt(track, L * item.frac);
+      if (item.kind === 'rail') {
+        const lateral = dressingLateral('rail', item.side);
+        const x = p.x + p.nx * lateral;
+        const y = p.y + p.ny * lateral;
+        drawTrain(ctx, x, y, 420, p.angle + Math.PI / 2, trainPhase(nowMs));
+      } else if (item.kind === 'lighthouse') {
+        const lateral = dressingLateral('lighthouse', item.side);
+        const x = p.x + p.nx * lateral;
+        const y = p.y + p.ny * lateral;
+        // The beam sweeps out over the sea from the lamp, rotating slowly.
+        const lampY = y - 82 * 1.2;
+        const a = beamAngle(nowMs);
+        const beam = ctx.createLinearGradient(x, lampY, x + Math.cos(a) * 260, lampY + Math.sin(a) * 260);
+        beam.addColorStop(0, 'rgba(255, 233, 168, 0.22)');
+        beam.addColorStop(1, 'rgba(255, 233, 168, 0)');
+        ctx.fillStyle = beam;
+        ctx.beginPath();
+        ctx.moveTo(x, lampY);
+        ctx.arc(x, lampY, 260, a - 0.12, a + 0.12);
+        ctx.closePath();
+        ctx.fill();
+      } else if (item.kind === 'trafficlight') {
+        const lateral = dressingLateral('trafficlight', item.side);
+        const x = p.x + p.nx * lateral;
+        const y = p.y + p.ny * lateral;
+        // The lit lamp, in the housing the bake painted: red top, amber middle,
+        // green bottom, rotated with the pole.
+        const state = trafficLightState(nowMs);
+        const dy = state === 'red' ? -71 : state === 'amber' ? -62 : -53;
+        // The bake rotates the pole by the track angle, so rotate (0, dy) the same way.
+        const lx = x - Math.sin(p.angle) * dy;
+        const ly = y + Math.cos(p.angle) * dy;
+        ctx.fillStyle = trafficLightColor(state);
+        ctx.beginPath();
+        ctx.arc(lx, ly, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 233, 168, 0.25)';
+        ctx.beginPath();
+        ctx.arc(lx, ly, 8, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (item.kind === 'gulls') {
+        const lateral = dressingLateral('gulls', item.side);
+        const x = p.x + p.nx * lateral;
+        const y = p.y + p.ny * lateral;
+        ctx.strokeStyle = 'rgba(20, 24, 33, 0.85)';
+        ctx.lineWidth = 2;
+        for (const gull of gullPositions(nowMs, x, y)) {
+          const flap = gull.flap * 3;
+          ctx.beginPath();
+          ctx.moveTo(gull.x - 7, gull.y + flap);
+          ctx.quadraticCurveTo(gull.x, gull.y - 2, gull.x, gull.y);
+          ctx.quadraticCurveTo(gull.x, gull.y - 2, gull.x + 7, gull.y + flap);
+          ctx.stroke();
+        }
+      }
+    }
+  }
+
   function drawRaceScene(game, zoom, camX, camY, nowMs = 0, lights = null) {
     // No billboards here: the race HUD sits over the world, and a billboard would
     // drift under a HUD panel or the minimap as the camera follows the cars.
@@ -1224,6 +1800,7 @@ export function createRenderer(canvas, game, rng) {
     drawCrowdWave(game, nowMs);
     drawTracksideFans(game, nowMs);
     drawGantryLights(game, lights);
+    drawLiveScenery(game, nowMs);
     // Item boxes: glowing crates on the racing line (inactive ones are respawning).
     if (game.systems) {
       for (const box of game.systems.boxes) {
@@ -1622,11 +2199,15 @@ export function createRenderer(canvas, game, rng) {
       ctx.beginPath();
       ctx.arc(proj.sx, proj.sy - 80 * s, 4 * s, 0, Math.PI * 2);
       ctx.fill();
+      // The beam sweeps, rotating slowly with the wall clock.
+      const a = beamAngle(nowMs);
+      const bx = Math.cos(a) * 60 * s;
+      const by = Math.sin(a) * 16 * s;
       ctx.fillStyle = 'rgba(255, 233, 168, 0.12)';
       ctx.beginPath();
       ctx.moveTo(proj.sx, proj.sy - 80 * s);
-      ctx.lineTo(proj.sx - 60 * s, proj.sy - 96 * s);
-      ctx.lineTo(proj.sx - 60 * s, proj.sy - 64 * s);
+      ctx.lineTo(proj.sx + bx - 8 * s, proj.sy - 80 * s + by - 6 * s);
+      ctx.lineTo(proj.sx + bx + 8 * s, proj.sy - 80 * s + by + 6 * s);
       ctx.closePath();
       ctx.fill();
     } else if (o.kind === 'palms') {
@@ -1681,10 +2262,12 @@ export function createRenderer(canvas, game, rng) {
       ctx.moveTo(proj.sx - 90 * s, proj.sy - 46 * s);
       ctx.lineTo(proj.sx + 90 * s, proj.sy - 46 * s);
       ctx.stroke();
+      // The train slides along the line, looping every few seconds.
       const trainColors = ['#19d3ff', '#ff2e88', '#f2c94c'];
+      const centre = (trainPhase(nowMs) - 0.5) * 120 * s;
       for (let c = 0; c < 3; c += 1) {
         ctx.fillStyle = trainColors[c];
-        ctx.fillRect(proj.sx - 40 * s + c * 26 * s, proj.sy - 58 * s, 22 * s, 12 * s);
+        ctx.fillRect(proj.sx + centre - 40 * s + c * 26 * s, proj.sy - 58 * s, 22 * s, 12 * s);
       }
     } else if (o.kind === 'pier') {
       ctx.fillStyle = '#5a4632';
@@ -1694,6 +2277,268 @@ export function createRenderer(canvas, game, rng) {
       for (let k = 0; k < 3; k += 1) {
         ctx.fillStyle = colors[k % colors.length];
         ctx.fillRect(proj.sx - 30 * s + k * 20 * s, proj.sy - 14 * s - (k === 2 ? 12 * s : 0), 18 * s, 12 * s);
+      }
+    } else if (o.kind === 'vending') {
+      ctx.save();
+      ctx.shadowColor = '#19d3ff';
+      ctx.shadowBlur = 10 * s;
+      ctx.fillStyle = '#141821';
+      ctx.fillRect(proj.sx - 9 * s, proj.sy - 26 * s, 18 * s, 26 * s);
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = 'rgba(25, 211, 255, 0.8)';
+      ctx.fillRect(proj.sx - 6 * s, proj.sy - 22 * s, 12 * s, 14 * s);
+      ctx.restore();
+    } else if (o.kind === 'tyres') {
+      for (let k = 0; k < 3; k += 1) {
+        ctx.fillStyle = '#15181f';
+        ctx.beginPath();
+        ctx.arc(proj.sx + (k - 1) * 10 * s, proj.sy - 5 * s, 6 * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = k % 2 === 0 ? '#e5484d' : '#f5f2e8';
+        ctx.lineWidth = Math.max(1, 1.5 * s);
+        ctx.stroke();
+      }
+    } else if (o.kind === 'cones') {
+      for (let k = 0; k < 4; k += 1) {
+        const cx = proj.sx + (k - 1.5) * 12 * s;
+        ctx.fillStyle = '#ff7a00';
+        ctx.beginPath();
+        ctx.moveTo(cx, proj.sy - 10 * s);
+        ctx.lineTo(cx + 4 * s, proj.sy);
+        ctx.lineTo(cx - 4 * s, proj.sy);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (o.kind === 'stringlights') {
+      ctx.strokeStyle = '#3a2f22';
+      ctx.lineWidth = Math.max(1, 2 * s);
+      ctx.beginPath();
+      ctx.moveTo(proj.sx - 40 * s, proj.sy);
+      ctx.lineTo(proj.sx - 40 * s, proj.sy - 26 * s);
+      ctx.moveTo(proj.sx + 40 * s, proj.sy);
+      ctx.lineTo(proj.sx + 40 * s, proj.sy - 26 * s);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(242, 201, 76, 0.6)';
+      ctx.beginPath();
+      ctx.moveTo(proj.sx - 40 * s, proj.sy - 26 * s);
+      ctx.quadraticCurveTo(proj.sx, proj.sy - 10 * s, proj.sx + 40 * s, proj.sy - 26 * s);
+      ctx.stroke();
+      ctx.fillStyle = '#ffe9a8';
+      for (let k = 0; k <= 6; k += 1) {
+        const t = k / 6;
+        ctx.beginPath();
+        ctx.arc(proj.sx - 40 * s + t * 80 * s, proj.sy - 26 * s + Math.sin(t * Math.PI) * 16 * s, 2 * s, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (o.kind === 'boat') {
+      ctx.fillStyle = '#e8e6da';
+      ctx.beginPath();
+      ctx.moveTo(proj.sx - 22 * s, proj.sy - 4 * s);
+      ctx.lineTo(proj.sx + 22 * s, proj.sy - 4 * s);
+      ctx.lineTo(proj.sx + 14 * s, proj.sy + 6 * s);
+      ctx.lineTo(proj.sx - 14 * s, proj.sy + 6 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#3f7fb5';
+      ctx.fillRect(proj.sx - 8 * s, proj.sy - 12 * s, 16 * s, 8 * s);
+      ctx.strokeStyle = '#3a2f22';
+      ctx.lineWidth = Math.max(1, 1.5 * s);
+      ctx.beginPath();
+      ctx.moveTo(proj.sx, proj.sy - 12 * s);
+      ctx.lineTo(proj.sx, proj.sy - 26 * s);
+      ctx.stroke();
+      ctx.fillStyle = '#ffe9a8';
+      ctx.beginPath();
+      ctx.arc(proj.sx, proj.sy - 28 * s, 2.5 * s, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (o.kind === 'warehouse') {
+      ctx.fillStyle = '#232838';
+      ctx.fillRect(proj.sx - 34 * s, proj.sy - 30 * s, 68 * s, 30 * s);
+      ctx.fillStyle = '#d8a03c';
+      ctx.fillRect(proj.sx - 34 * s, proj.sy - 30 * s, 68 * s, 5 * s);
+      ctx.fillStyle = '#141821';
+      ctx.fillRect(proj.sx - 12 * s, proj.sy - 18 * s, 24 * s, 18 * s);
+    } else if (o.kind === 'umbrella') {
+      ctx.strokeStyle = '#5a4632';
+      ctx.lineWidth = Math.max(1, 2 * s);
+      ctx.beginPath();
+      ctx.moveTo(proj.sx, proj.sy);
+      ctx.lineTo(proj.sx, proj.sy - 20 * s);
+      ctx.stroke();
+      ctx.fillStyle = '#ff2e88';
+      ctx.beginPath();
+      ctx.moveTo(proj.sx - 16 * s, proj.sy - 18 * s);
+      ctx.quadraticCurveTo(proj.sx, proj.sy - 32 * s, proj.sx + 16 * s, proj.sy - 18 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#f5f2e8';
+      ctx.beginPath();
+      ctx.moveTo(proj.sx - 5 * s, proj.sy - 18 * s);
+      ctx.quadraticCurveTo(proj.sx, proj.sy - 29 * s, proj.sx + 5 * s, proj.sy - 18 * s);
+      ctx.closePath();
+      ctx.fill();
+    } else if (o.kind === 'hut') {
+      ctx.fillStyle = '#8a6f52';
+      ctx.fillRect(proj.sx - 13 * s, proj.sy - 12 * s, 26 * s, 12 * s);
+      ctx.fillStyle = '#c9a86a';
+      ctx.beginPath();
+      ctx.moveTo(proj.sx - 17 * s, proj.sy - 11 * s);
+      ctx.lineTo(proj.sx, proj.sy - 24 * s);
+      ctx.lineTo(proj.sx + 17 * s, proj.sy - 11 * s);
+      ctx.closePath();
+      ctx.fill();
+    } else if (o.kind === 'boardwalk') {
+      ctx.fillStyle = '#5a4632';
+      ctx.fillRect(proj.sx - 44 * s, proj.sy - 8 * s, 88 * s, 12 * s);
+      ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+      ctx.lineWidth = 1;
+      for (let px = -44; px < 44; px += 11) {
+        ctx.beginPath();
+        ctx.moveTo(proj.sx + px * s, proj.sy - 8 * s);
+        ctx.lineTo(proj.sx + px * s, proj.sy + 4 * s);
+        ctx.stroke();
+      }
+    } else if (o.kind === 'icecream') {
+      ctx.fillStyle = '#ff9ecf';
+      ctx.beginPath();
+      ctx.moveTo(proj.sx - 18 * s, proj.sy - 8 * s);
+      ctx.lineTo(proj.sx + 18 * s, proj.sy - 8 * s);
+      ctx.lineTo(proj.sx + 13 * s, proj.sy - 18 * s);
+      ctx.lineTo(proj.sx - 13 * s, proj.sy - 18 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#141821';
+      ctx.fillRect(proj.sx - 16 * s, proj.sy - 8 * s, 32 * s, 8 * s);
+    } else if (o.kind === 'beachflag') {
+      ctx.strokeStyle = '#3a2f22';
+      ctx.lineWidth = Math.max(1, 2 * s);
+      ctx.beginPath();
+      ctx.moveTo(proj.sx, proj.sy);
+      ctx.lineTo(proj.sx, proj.sy - 28 * s);
+      ctx.stroke();
+      ctx.fillStyle = '#f2c94c';
+      ctx.beginPath();
+      ctx.moveTo(proj.sx, proj.sy - 28 * s);
+      ctx.lineTo(proj.sx + 14 * s, proj.sy - 23 * s);
+      ctx.lineTo(proj.sx, proj.sy - 18 * s);
+      ctx.closePath();
+      ctx.fill();
+    } else if (o.kind === 'gulls') {
+      // Gulls drift across the sky above the road, wings flapping.
+      ctx.strokeStyle = 'rgba(20, 24, 33, 0.8)';
+      ctx.lineWidth = Math.max(1, 1.5 * s);
+      for (let k = 0; k < 3; k += 1) {
+        const gx = proj.sx + (k - 1) * 34 * s + Math.sin(nowMs / 900 + k * 2.1) * 10 * s;
+        const gy = proj.sy - 96 * s - k * 14 * s + Math.sin(nowMs / 700 + k) * 4 * s;
+        const flap = Math.sin(nowMs / 160 + k * 2.4) * 2.5 * s;
+        ctx.beginPath();
+        ctx.moveTo(gx - 6 * s, gy + flap);
+        ctx.quadraticCurveTo(gx, gy - 2 * s, gx, gy);
+        ctx.quadraticCurveTo(gx, gy - 2 * s, gx + 6 * s, gy + flap);
+        ctx.stroke();
+      }
+    } else if (o.kind === 'shopfront') {
+      ctx.fillStyle = '#1b1e33';
+      ctx.fillRect(proj.sx - 26 * s, proj.sy - 34 * s, 52 * s, 34 * s);
+      ctx.save();
+      ctx.shadowColor = o.color || '#ff2e88';
+      ctx.shadowBlur = 8 * s;
+      ctx.fillStyle = '#0b1020';
+      ctx.fillRect(proj.sx - 22 * s, proj.sy - 32 * s, 44 * s, 9 * s);
+      ctx.shadowBlur = 0;
+      ctx.restore();
+      ctx.fillStyle = o.color || '#ff2e88';
+      ctx.font = `800 ${Math.max(5, 7 * s)}px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('SHOP', proj.sx, proj.sy - 27.5 * s);
+      ctx.beginPath();
+      ctx.moveTo(proj.sx - 24 * s, proj.sy - 14 * s);
+      ctx.lineTo(proj.sx + 24 * s, proj.sy - 14 * s);
+      ctx.lineTo(proj.sx + 19 * s, proj.sy - 21 * s);
+      ctx.lineTo(proj.sx - 19 * s, proj.sy - 21 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 233, 168, 0.85)';
+      ctx.fillRect(proj.sx - 21 * s, proj.sy - 12 * s, 42 * s, 12 * s);
+    } else if (o.kind === 'stall') {
+      ctx.fillStyle = o.color || '#ff7a00';
+      ctx.beginPath();
+      ctx.moveTo(proj.sx - 16 * s, proj.sy - 10 * s);
+      ctx.lineTo(proj.sx + 16 * s, proj.sy - 10 * s);
+      ctx.lineTo(proj.sx + 12 * s, proj.sy - 20 * s);
+      ctx.lineTo(proj.sx - 12 * s, proj.sy - 20 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 233, 168, 0.85)';
+      ctx.fillRect(proj.sx - 12 * s, proj.sy - 8 * s, 24 * s, 8 * s);
+    } else if (o.kind === 'crosswalk') {
+      // Stripes painted across the road: horizontal bars stacked in depth.
+      const halfW = (TRACK_WIDTH / 2) * s;
+      ctx.fillStyle = 'rgba(245, 242, 232, 0.55)';
+      for (let k = -2; k <= 2; k += 1) {
+        ctx.fillRect(proj.sx - halfW, proj.sy + k * 9 * s - 2 * s, halfW * 2, 4 * s);
+      }
+    } else if (o.kind === 'trafficlight') {
+      ctx.strokeStyle = '#39415a';
+      ctx.lineWidth = Math.max(1, 3 * s);
+      ctx.beginPath();
+      ctx.moveTo(proj.sx, proj.sy);
+      ctx.lineTo(proj.sx, proj.sy - 52 * s);
+      ctx.stroke();
+      ctx.fillStyle = '#141821';
+      ctx.fillRect(proj.sx - 6 * s, proj.sy - 78 * s, 12 * s, 28 * s);
+      const state = trafficLightState(nowMs);
+      ctx.fillStyle = trafficLightColor(state);
+      const dy = state === 'red' ? -71 : state === 'amber' ? -62 : -53;
+      ctx.beginPath();
+      ctx.arc(proj.sx, proj.sy + dy * s, 3.5 * s, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (o.kind === 'banner') {
+      const halfW = (TRACK_WIDTH / 2) * s;
+      ctx.fillStyle = o.color || '#ff2e88';
+      ctx.fillRect(proj.sx - halfW - 6 * s, proj.sy - 52 * s, halfW * 2 + 12 * s, 10 * s);
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.font = `800 ${Math.max(5, 7 * s)}px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('NEON COAST LEAGUE', proj.sx, proj.sy - 47 * s);
+    } else if (o.kind === 'fountain') {
+      ctx.fillStyle = '#39415a';
+      ctx.beginPath();
+      ctx.arc(proj.sx, proj.sy - 6 * s, 22 * s, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(25, 211, 255, 0.8)';
+      ctx.beginPath();
+      ctx.arc(proj.sx, proj.sy - 6 * s, 17 * s, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(190, 225, 255, 0.7)';
+      ctx.lineWidth = Math.max(1, 1.2 * s);
+      ctx.beginPath();
+      ctx.moveTo(proj.sx, proj.sy - 6 * s);
+      ctx.quadraticCurveTo(proj.sx + 8 * s, proj.sy - 22 * s, proj.sx + 14 * s, proj.sy - 10 * s);
+      ctx.stroke();
+    } else if (o.kind === 'marker') {
+      ctx.strokeStyle = '#3a3f4a';
+      ctx.lineWidth = Math.max(1, 2 * s);
+      ctx.beginPath();
+      ctx.moveTo(proj.sx, proj.sy);
+      ctx.lineTo(proj.sx, proj.sy - 22 * s);
+      ctx.stroke();
+      ctx.fillStyle = '#0b1020';
+      ctx.fillRect(proj.sx - 14 * s, proj.sy - 36 * s, 28 * s, 14 * s);
+      ctx.strokeStyle = '#f2c94c';
+      ctx.lineWidth = Math.max(1, 1.2 * s);
+      ctx.strokeRect(proj.sx - 14 * s, proj.sy - 36 * s, 28 * s, 14 * s);
+      ctx.fillStyle = '#f5f2e8';
+      ctx.font = `800 ${Math.max(5, 8 * s)}px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(o.label || '', proj.sx, proj.sy - 29 * s);
+    } else if (o.kind === 'barrier') {
+      for (let k = 0; k < 3; k += 1) {
+        ctx.fillStyle = k % 2 === 0 ? (o.color || '#f2c94c') : '#f5f2e8';
+        ctx.fillRect(proj.sx - 26 * s + k * 18 * s, proj.sy - 8 * s, 16 * s, 8 * s);
       }
     }
   }
@@ -2082,6 +2927,40 @@ export function createRenderer(canvas, game, rng) {
     });
   }
 
+  /** Riko Tachibana's LIVE commentary panel: her portrait in the expression of the
+   * moment and the line she just called. It sits below the position tower on the
+   * left in both views — clear of the dashboard, the road and the cut-ins — and
+   * only shows while a line is live on the race clock. */
+  function drawCommentaryPanel(game, nowMs) {
+    const shown = activeCommentary(game.commentary, game.race.clockMs);
+    if (!shown) return;
+    const x = 14;
+    const y = 268;
+    const w = 300;
+    const h = 66;
+    ctx.fillStyle = 'rgba(8, 14, 26, 0.88)';
+    roundRect(ctx, x, y, w, h, 10);
+    ctx.fill();
+    ctx.strokeStyle = '#c22e6e';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    drawCommentatorPortrait(ctx, COMMENTATOR, x + 6, y + 5, 0.35, nowMs, shown.painterExpression);
+    // A small LIVE tag at the panel's top right.
+    ctx.fillStyle = '#c22e2e';
+    roundRect(ctx, x + w - 52, y + 7, 44, 14, 7);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 9px ' + FONT;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('● LIVE', x + w - 30, y + 14.5);
+    text(ctx, 'RIKO TACHIBANA', x + 52, y + 20, '800 11px ' + FONT, '#ffffff');
+    ctx.font = '600 11px ' + FONT;
+    wrapText(ctx, `"${shown.line}"`, w - 62).slice(0, 2).forEach((line, li) => {
+      text(ctx, line, x + 52, y + 38 + li * 14, '600 11px ' + FONT, '#e8e6da');
+    });
+  }
+
   function panel(x, y, w, h) {
     ctx.fillStyle = PALETTE.panel;
     roundRect(ctx, x, y, w, h, 10);
@@ -2384,11 +3263,22 @@ export function createRenderer(canvas, game, rng) {
         ctx.stroke();
         ctx.restore();
       } else {
+        // Each card carries its venue's accent: a coloured border and a soft glow,
+        // so the three cards read as three different places at a glance.
+        ctx.save();
+        ctx.shadowColor = venue.accent;
+        ctx.shadowBlur = 14;
+        ctx.strokeStyle = venue.accent;
+        ctx.globalAlpha = 0.75;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
         ctx.strokeStyle = 'rgba(255,255,255,0.18)';
         ctx.lineWidth = 1;
         ctx.stroke();
       }
-      // Whole-circuit preview: the venue's minimap, scaled up, on a dark card.
+      // Whole-circuit preview: the venue's minimap — gradient backdrop, zone
+      // colours, landmark dots — scaled up, on a dark card.
       const st = staticsByVenue.get(venue.id);
       ctx.fillStyle = '#081627';
       roundRect(ctx, cx + 14, cy + 14, cw - 28, 168, 8);
@@ -2397,7 +3287,22 @@ export function createRenderer(canvas, game, rng) {
         const scale = Math.min((cw - 28) / 200, 168 / 140);
         const dw = 200 * scale;
         const dh = 140 * scale;
-        ctx.drawImage(st.miniCanvas, cx + 14 + (cw - 28 - dw) / 2, cy + 14 + (168 - dh) / 2, dw, dh);
+        const ox = cx + 14 + (cw - 28 - dw) / 2;
+        const oy = cy + 14 + (168 - dh) / 2;
+        ctx.drawImage(st.miniCanvas, ox, oy, dw, dh);
+        // Landmark labels beside their dots, in the dot's colour with a dark halo.
+        ctx.font = '800 8px ' + FONT;
+        for (const landmark of venue.landmarks) {
+          const p = pointAt(st.track, st.track.totalLength * landmark.frac);
+          const [mx, my] = st.toMini(p.x, p.y);
+          const lx = ox + mx * scale;
+          const ly = oy + my * scale;
+          ctx.save();
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+          ctx.shadowBlur = 3;
+          text(ctx, landmark.label, lx + 6, ly - 4, '800 8px ' + FONT, landmark.color);
+          ctx.restore();
+        }
       }
       text(ctx, venue.name.toUpperCase(), cx + cw / 2, cy + 214, '800 20px ' + FONT, '#ffffff', 'center');
       text(ctx, `${venue.lengthKm} KM  •  ${TOTAL_LAPS} LAPS`, cx + cw / 2, cy + 238, '700 13px ' + FONT, PALETTE.gold, 'center');
@@ -2478,6 +3383,21 @@ export function createRenderer(canvas, game, rng) {
     wrapText(ctx, `"${lineFor('queen', 0, 'ceremony')}"`, 272).slice(0, 2).forEach((line, li) => {
       text(ctx, line, 34, 360 + li * 13, '600 12px ' + FONT, '#e8e6da');
     });
+    // Riko Tachibana's broadcast intro, mirroring Aria's bubble on the right: her
+    // portrait, the welcome line and tonight's venue + race-variable call.
+    ctx.fillStyle = 'rgba(8, 14, 26, 0.82)';
+    roundRect(ctx, 600, 320, 340, 68, 10);
+    ctx.fill();
+    ctx.strokeStyle = COMMENTATOR.outfit;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    drawCommentatorPortrait(ctx, COMMENTATOR, 608, 324, 0.32, nowMs, 'confident');
+    text(ctx, 'RIKO TACHIBANA  ·  LIVE FROM THE BOOTH', 652, 338, '800 10px ' + FONT, '#ff7ab8');
+    ctx.font = '600 11px ' + FONT;
+    wrapText(ctx, `"${COMMENTATOR_LINES.intro[0]}"`, 278).slice(0, 2).forEach((line, li) => {
+      text(ctx, line, 652, 354 + li * 13, '600 11px ' + FONT, '#e8e6da');
+    });
+    text(ctx, `${game.venue.name.toUpperCase()}  ·  ${game.event.name}`, 652, 381, '700 10px ' + FONT, PALETTE.gold);
     // Grid intro cards: every driver in racing suit with their trait, along the bottom.
     panel(20, 396, 920, 60);
     game.cars.forEach((car, i) => {
@@ -2682,6 +3602,43 @@ export function createRenderer(canvas, game, rng) {
         text(ctx, line, 500, 440 + li * 13, '600 11px ' + FONT, '#e8e6da');
       });
       text(ctx, 'HEAR THEM IN THE RACE: SKILLS, OVERTAKES AND ITEM HITS FIRE CUT-INS.', 500, 486, '700 11px ' + FONT, PALETTE.gold);
+    } else if (tab === 6) {
+      // Live commentary: Riko Tachibana's profile, her catchphrases and a sample of
+      // the calls she makes from the booth, by race moment.
+      text(ctx, 'LIVE COMMENTARY — RIKO TACHIBANA', 40, 168, '800 18px ' + FONT, '#ffffff');
+      drawCommentatorPortrait(ctx, COMMENTATOR, 44, 184, 1.0, nowMs, 'excited');
+      text(ctx, COMMENTATOR.name.toUpperCase(), 180, 210, '800 18px ' + FONT, '#ffffff');
+      text(ctx, `${COMMENTATOR.role.toUpperCase()}  ·  AGE ${COMMENTATOR.age}  ·  "THE VOICE OF THE NEON COAST LEAGUE"`, 180, 230, '700 11px ' + FONT, '#ff7ab8');
+      ctx.font = '600 13px ' + FONT;
+      wrapText(ctx, COMMENTATOR.bio, 300).forEach((line, li) => {
+        text(ctx, line, 180, 254 + li * 17, '600 13px ' + FONT, '#e8e6da');
+      });
+      text(ctx, 'CATCHPHRASES', 180, 330, '800 13px ' + FONT, '#ffffff');
+      COMMENTATOR.catchphrases.forEach((phrase, i) => {
+        ctx.font = '600 12px ' + FONT;
+        wrapText(ctx, `“${phrase}”`, 300).forEach((line, li) => {
+          text(ctx, line, 180, 350 + (i * 2 + li) * 15, '600 12px ' + FONT, PALETTE.gold);
+        });
+      });
+      text(ctx, 'FROM THE BOOTH — WHAT SHE CALLS, AND WHEN', 500, 168, '800 15px ' + FONT, '#ffffff');
+      const calls = [
+        ['RACE START', 'start'],
+        ['OVERTAKE', 'overtake'],
+        ['DRIFT CHAIN', 'drift'],
+        ['ITEM PICKUP', 'itemPickup'],
+        ['SKILL FIRES', 'skill'],
+        ['SPIN / INCIDENT', 'incident'],
+        ['SECTOR BEST', 'sectorBest'],
+        ['FINAL LAP', 'finalLap'],
+        ['AT THE FLAG', 'finish'],
+      ];
+      calls.forEach(([label, type], i) => {
+        const y = 196 + i * 34;
+        text(ctx, label, 500, y, '700 12px ' + FONT, '#ff7ab8');
+        ctx.font = '600 12px ' + FONT;
+        text(ctx, truncate(ctx, `“${COMMENTATOR_LINES[type][0]}”`, 400), 500, y + 15, '600 12px ' + FONT, '#e8e6da');
+      });
+      text(ctx, 'SHE CALLS EVERY RACE LIVE — HER EXPRESSION FOLLOWS THE MOMENT.', 500, 500, '700 11px ' + FONT, PALETTE.gold);
     } else {
       // The circuit: the selected venue's history on the left, its corners on the
       // right, and the other two venues below.
@@ -2781,6 +3738,14 @@ export function createRenderer(canvas, game, rng) {
     // At a photo finish the trophy bearer is surprised; otherwise she is confident.
     drawQueenPortrait(ctx, QUEENS[0], 196, 148, 0.8, 0);
     drawQueenPortrait(ctx, QUEENS[1], 684, 148, 0.8, 0, photoFinish ? 'surprised' : 'confident');
+    // Riko Tachibana presents the results from the booth, clear of the panel on the
+    // right: celebrating expression, name plate and her closing line.
+    drawCommentatorPortrait(ctx, COMMENTATOR, 806, 170, 1.0, 0, 'celebrating');
+    drawQueenPlate(ctx, COMMENTATOR, 866, 352, 140);
+    ctx.font = '600 12px ' + FONT;
+    wrapText(ctx, `"${COMMENTATOR_LINES.podium[0]}"`, 140).forEach((line, li) => {
+      text(ctx, line, 866, 400 + li * 15, '600 12px ' + FONT, '#e8e6da', 'center');
+    });
     // The night's race variable, as the director called it — a kicker above the
     // title, the only band on this screen that touches nothing (the queens'
     // portraits start at y 148, the title glyphs at y 62).
@@ -2861,6 +3826,7 @@ export function createRenderer(canvas, game, rng) {
           drawHud(game);
         }
         drawCutin(game);
+        drawCommentaryPanel(game, nowMs);
         if (screen === SCREEN_COUNTDOWN && view.countdownText) {
           const pop = 1 + 0.25 * Math.max(0, 1 - (view.countdownAgeMs ?? 0) / 300);
           ctx.save();

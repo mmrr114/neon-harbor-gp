@@ -3,14 +3,14 @@
 // autopilot brain the rivals use, so the frame is what a short game really looks like
 // and the same seed always gives the same frame.
 //
-// v5 staging:
-//   start — the cover: the CHASE VIEW on SUNSET QUAY at sunset — sea, palms, the low
-//           sun, a packed animated grandstand ahead, the full racing dashboard.
-//   play  — top-down race action on HARBOUR LOOP at night, eight seconds in, near the
-//           top grandstand — neon zones, the cheering crowd, a driver CUT-IN.
-//   end   — the TRACK SELECT screen: three venue cards with whole-circuit previews,
-//           Sunset Quay selected.
-//   title — the pre-race GRID with the Harbour Lights presenting, on Harbour Loop.
+// v6 staging:
+//   start — the cover: the TRACK SELECT — three venue cards with zone-coloured
+//           circuit maps, landmark labels and venue accent glows.
+//   play  — CHASE VIEW mid-race on HARBOUR LOOP with Riko Tachibana's LIVE
+//           commentary panel showing (excited expression) and the dashboard.
+//   end   — TOP-DOWN on VOLT DISTRICT, eight seconds in — the richer street
+//           scenery (shopfronts, traffic lights, rail line, fountain) and the crowd.
+//   title — the pre-race GRID with Riko's broadcast intro panel beside the queens.
 //
 // ?venue=X&view=Y override the staged venue and camera (headless verification of
 // every venue in both views).
@@ -18,11 +18,11 @@
 import { STEP } from './config.js';
 import { autopilotInput, resetGame, setVenue, stepGame } from './game.js';
 import { createCutins } from './cutins.js';
+import { stageCommentary } from './commentary.js';
 import { flavorEvent } from './venues.js';
 import { RACE_EVENTS } from './world.js';
-import { SCREEN_CODEX, SCREEN_GRID, SCREEN_RACE, SCREEN_TRACKS } from './render.js';
+import { SCREEN_GRID, SCREEN_RACE, SCREEN_TRACKS } from './render.js';
 
-const START_RACE_SECONDS = 2;
 const PLAY_RACE_SECONDS = 8;
 
 /** Advance the race `seconds` with the autopilot driving the player; stop early if it ends. */
@@ -44,36 +44,33 @@ export function stageShot(name, game, opts = {}) {
   if (opts.venue) setVenue(game, opts.venue);
   if (name === 'title') {
     // The pre-race grid: the four Harbour Lights lining the grid with the 8 cars,
-    // name plates under each queen — the money shot.
+    // name plates under each queen — and Riko Tachibana's broadcast intro panel
+    // with the venue and race-variable call.
     return { screen: SCREEN_GRID, bestMs: 0 };
   }
-  if (name === 'end') {
-    // The track select: three venue cards with previews, Sunset Quay selected.
+  if (name === 'start') {
+    // The cover: the track select — three venue cards with zone-coloured circuit
+    // maps, landmark labels and venue accent glows; Sunset Quay selected.
     return { screen: SCREEN_TRACKS, trackSelectIndex: 1, bestMs: 0 };
   }
-  if (name === 'play') {
-    // Top-down race action, eight seconds in, near the top grandstand, with Ren's
-    // overtake cut-in staged at the screen edge: confident face, signature line.
-    // The simulation itself can fire cut-ins (a skill, an item, a spin), so they are
-    // cleared before the staged one is triggered — otherwise it would queue behind
-    // a moment from the sim.
-    // The event is flavoured for the venue: rain at the Quay is a sea shower,
-    // in the District it is neon rain — the HUD chip must never say HARBOUR on
-    // another circuit.
-    game.event = flavorEvent(game.venue, { ...RACE_EVENTS.rain, type: 'rain', rainFromLapsDone: 0, gustPhase: 0 });
+  if (name === 'end') {
+    // Top-down race action on VOLT DISTRICT, eight seconds in — shopfronts,
+    // traffic lights, the rail line, the plaza fountain and the cheering crowd.
+    // The staged race runs clear so the neon street scene reads.
+    if (!opts.venue) setVenue(game, 'volt');
+    game.event = flavorEvent(game.venue, { ...RACE_EVENTS.clear, type: 'clear', rainFromLapsDone: 1, gustPhase: 0 });
     simulate(game, PLAY_RACE_SECONDS);
-    game.cutins = createCutins();
-    return { screen: SCREEN_RACE, bestMs: 0, view: opts.view || 'top', cutin: { kind: 'overtake', driverIndex: 0 } };
+    return { screen: SCREEN_RACE, bestMs: 0, view: opts.view || 'top' };
   }
-  // start: two seconds of racing from the grid on SUNSET QUAY at golden hour, in
-  // the CHASE VIEW — sea, palms, the low sun, a packed grandstand ahead, the
-  // dashboard along the bottom. The staged race runs clear so the sunset reads.
-  // Two seconds, not three: the field reaches the first item box around 2.5 s,
-  // and a slick in the cover shot would spin the player out of frame.
-  if (!opts.venue) setVenue(game, 'sunset');
-  // The clear event, flavoured for the venue: GOLDEN HOUR at the Quay, CLEAR
-  // NIGHT elsewhere — the HUD chip must match the sky.
+  // play: eight seconds of racing from the grid on HARBOUR LOOP in the CHASE VIEW,
+  // with Riko's LIVE commentary panel staged (an overtake call, excited face) and
+  // the dashboard along the bottom. The staged race runs clear so the panel and
+  // the dashboard read. The simulation itself can fire cut-ins (a skill, an item,
+  // a spin), so they are cleared before the staged commentary — otherwise a
+  // cut-in would queue over the panel's moment.
   game.event = flavorEvent(game.venue, { ...RACE_EVENTS.clear, type: 'clear', rainFromLapsDone: 1, gustPhase: 0 });
-  simulate(game, START_RACE_SECONDS);
+  simulate(game, PLAY_RACE_SECONDS);
+  game.cutins = createCutins();
+  stageCommentary(game, 'overtake');
   return { screen: SCREEN_RACE, bestMs: 0, view: opts.view || 'chase' };
 }

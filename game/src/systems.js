@@ -8,6 +8,7 @@ import { DRIVERS, ITEMS, ITEM_IDS, RACE_EVENTS, SKILLS } from './world.js';
 import { inFeatureZone } from './venues.js';
 import { curvatureMax, pointAt, wrappedDelta } from './track.js';
 import { cutinSpec, triggerCutin } from './cutins.js';
+import { noteCommentary } from './commentary.js';
 
 /** Item boxes sit on the racing line and respawn 8 s after being taken. Positions are
  * lap fractions, so the boxes land on the racing line of every venue's lap. */
@@ -207,10 +208,12 @@ export function activateSkill(game, car) {
   const label = `${driver.short} — ${skill.name.toUpperCase()}!`;
   game.systems.skillBanner = { text: label, untilMs: game.race.clockMs + 2200 };
   // The player's skill fires a portrait cut-in (focused face, signature line); a
-  // rival's stays a banner, so the screen never stacks cut-ins.
+  // rival's stays a banner, so the screen never stacks cut-ins. Riko calls the
+  // player's skill live from the booth, whatever the driver.
   if (game.cutins && car === game.player) {
     triggerCutin(game.cutins, cutinSpec('skill', car.liveryIndex), game.race.clockMs);
   }
+  if (car === game.player) noteCommentary(game, 'skill', game.race.clockMs);
   return true;
 }
 
@@ -242,6 +245,7 @@ export function useItem(game, car) {
   if (game.cutins && car === game.player) {
     triggerCutin(game.cutins, cutinSpec('itemUse', car.liveryIndex), game.race.clockMs);
   }
+  if (car === game.player) noteCommentary(game, 'itemUse', game.race.clockMs);
   return true;
 }
 
@@ -251,6 +255,7 @@ export function grantItem(game, car) {
   const id = ITEM_IDS[Math.floor(game.rng() * ITEM_IDS.length)];
   car.item = id;
   game.systems.itemsPickedUp += 1;
+  if (car === game.player) noteCommentary(game, 'itemPickup', game.race.clockMs);
   return id;
 }
 
@@ -309,6 +314,9 @@ export function updateSystems(game, dt) {
           if (game.cutins && car === game.player) {
             triggerCutin(game.cutins, cutinSpec('itemHit', car.liveryIndex), game.race.clockMs);
           }
+          // Riko calls the spin live — the player's spin or a rival's, either way
+          // it is the incident of the lap.
+          noteCommentary(game, 'incident', game.race.clockMs);
         }
       }
     }

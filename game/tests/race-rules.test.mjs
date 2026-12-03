@@ -691,7 +691,7 @@ test('chase: roadside objects come from the track dressing', () => {
   const objects = chaseObjects(track);
   assert.ok(objects.some((o) => o.kind === 'gantry' && o.dist === 0), 'the start gantry is at the line');
   assert.equal(objects.filter((o) => o.kind === 'floodlight').length, 6, 'six floodlight masts');
-  assert.equal(objects.filter((o) => o.kind === 'billboard').length, 5, 'five neon billboards');
+  assert.equal(objects.filter((o) => o.kind === 'billboard').length, 9, 'nine neon billboards (five league + four queen posters)');
   assert.equal(objects.filter((o) => o.kind === 'crane').length, 2, 'two dock cranes');
   assert.equal(objects.filter((o) => o.kind === 'grandstand').length, 4, 'four grandstands');
   assert.equal(objects.filter((o) => o.kind === 'fans').length, 6, 'six trackside fan groups');
@@ -1094,4 +1094,245 @@ test('rituals: a real race banks drift points, sector splits and an overtake', (
   stepGame(game, FULL_THROTTLE, STEP);
   assert.ok(game.rituals.sectors.lastSplit, 'S1 recorded in the race');
   assert.equal(game.rituals.sectors.lastSplit.sector, 'S1', 'the split is S1');
+});
+
+// ---------------------------------------------------------------- v6: maps, scenery, commentary ----
+
+import { zoneColorAt } from '../src/venues.js';
+import { COMMENTATOR, COMMENTATOR_EXPRESSIONS, COMMENTATOR_LINES, COMMENTARY_TYPES, commentatorPainterExpression, commentaryLine } from '../src/world.js';
+import { COMMENTARY_MS, activeCommentary, isCommentaryType, noteCommentary, stageCommentary } from '../src/commentary.js';
+import { beamAngle, gullPositions, trafficLightColor, trafficLightState, trainPhase } from '../src/scenery.js';
+
+test('venues: zone colours cover every lap fraction, four distinct zones per venue', () => {
+  for (const venue of VENUES) {
+    assert.equal(venue.zoneColors.length, 4, `${venue.name} has four zone colours`);
+    assert.deepEqual(venue.zoneColors.map((z) => z.name), venue.zones, `${venue.name} zone colours match its zones`);
+    assert.equal(new Set(venue.zoneColors.map((z) => z.color)).size, 4, `${venue.name} zone colours are distinct`);
+    assert.equal(venue.zoneColors[0].from, 0, `${venue.name} starts at 0`);
+    assert.equal(venue.zoneColors[3].to, 1, `${venue.name} ends at 1`);
+    for (let i = 0; i < 3; i += 1) {
+      assert.equal(venue.zoneColors[i].to, venue.zoneColors[i + 1].from, `${venue.name} zone ${i} meets the next`);
+    }
+    // Sampled fractions map to the zone they fall in.
+    assert.equal(zoneColorAt(venue, 0.1), venue.zoneColors[0].color, `${venue.name} 0.10 is zone 1`);
+    assert.equal(zoneColorAt(venue, 0.3), venue.zoneColors[1].color, `${venue.name} 0.30 is zone 2`);
+    assert.equal(zoneColorAt(venue, 0.6), venue.zoneColors[2].color, `${venue.name} 0.60 is zone 3`);
+    assert.equal(zoneColorAt(venue, 0.9), venue.zoneColors[3].color, `${venue.name} 0.90 is zone 4`);
+    assert.equal(zoneColorAt(venue, 1.0), venue.zoneColors[0].color, `${venue.name} the line itself is zone 1`);
+  }
+});
+
+test('venues: every venue has labelled landmarks and a map backdrop for its circuit map', () => {
+  for (const venue of VENUES) {
+    assert.ok(venue.landmarks.length >= 3, `${venue.name} has landmarks`);
+    for (const landmark of venue.landmarks) {
+      assert.ok(landmark.label && landmark.label.length >= 4, `${venue.name} landmark ${landmark.label} is labelled`);
+      assert.ok(landmark.frac >= 0 && landmark.frac < 1, `${venue.name} landmark ${landmark.label} sits on the lap`);
+      assert.match(landmark.color, /^#[0-9a-f]{6}$/, `${venue.name} landmark colour is a hex colour`);
+    }
+    assert.equal(venue.mapGradient.length, 2, `${venue.name} map gradient has two stops`);
+    assert.ok(['basin', 'sea', 'city'].includes(venue.mapDecor), `${venue.name} map decor is a known kind`);
+    assert.match(venue.accent, /^#[0-9a-f]{6}$/, `${venue.name} accent is a hex colour`);
+  }
+});
+
+test('venues: street scenery sets are present on every venue', () => {
+  const kinds = (venue) => new Set(venue.dressing.map((d) => d.kind));
+  const harbour = kinds(venueById('harbour'));
+  for (const kind of ['vending', 'tyres', 'cones', 'stringlights', 'boat', 'warehouse', 'marker', 'barrier']) {
+    assert.ok(harbour.has(kind), `Harbour Loop has ${kind}`);
+  }
+  const sunset = kinds(venueById('sunset'));
+  for (const kind of ['umbrella', 'hut', 'boardwalk', 'icecream', 'beachflag', 'boat', 'gulls', 'marker', 'lighthouse']) {
+    assert.ok(sunset.has(kind), `Sunset Quay has ${kind}`);
+  }
+  const volt = kinds(venueById('volt'));
+  for (const kind of ['shopfront', 'stall', 'crosswalk', 'trafficlight', 'banner', 'fountain', 'rail', 'marker', 'barrier']) {
+    assert.ok(volt.has(kind), `Volt District has ${kind}`);
+  }
+});
+
+test('commentary: Riko is an adult broadcast commentator with five expressions and lines for every event', () => {
+  assert.equal(COMMENTATOR.name, 'Riko Tachibana', 'the commentator is Riko Tachibana');
+  assert.ok(COMMENTATOR.age >= 18, 'Riko is an adult');
+  assert.deepEqual(COMMENTATOR_EXPRESSIONS, ['neutral', 'excited', 'surprised', 'intense', 'celebrating'], 'five broadcast expressions');
+  assert.ok(COMMENTATOR.bio.length > 20, 'Riko has a codex bio');
+  assert.ok(COMMENTATOR.catchphrases.length >= 2, 'Riko has catchphrases');
+  for (const type of COMMENTARY_TYPES) {
+    const lines = COMMENTATOR_LINES[type];
+    assert.ok(Array.isArray(lines) && lines.length >= 1, `commentary type ${type} has lines`);
+    assert.ok(isCommentaryType(type), `commentary type ${type} is registered`);
+    const rng = createRandom(42);
+    const line = commentaryLine(type, rng);
+    assert.ok(typeof line === 'string' && line.length > 10, `commentary type ${type} reads a line`);
+  }
+  // The race moments all carry at least two variants; the intro and podium are single calls.
+  for (const type of ['start', 'overtake', 'drift', 'skill', 'incident', 'finish']) {
+    assert.ok(COMMENTATOR_LINES[type].length >= 2, `${type} has variants`);
+  }
+  assert.equal(isCommentaryType('bogus'), false, 'an unknown event is not a commentary type');
+  assert.equal(commentatorPainterExpression('neutral'), 'confident', 'neutral reads as a bright smile');
+  assert.equal(commentatorPainterExpression('intense'), 'focused', 'intense reads as a focused face');
+  assert.equal(commentatorPainterExpression('celebrating'), 'celebrating', 'celebrating has its own face');
+});
+
+test('commentary: notes set the right expression and expire on the race clock', () => {
+  const game = createGame(11, 'harbour');
+  resetGame(game);
+  const shown = noteCommentary(game, 'overtake', 1000);
+  assert.equal(shown.type, 'overtake', 'the note names its event');
+  assert.equal(shown.expression, 'excited', 'an overtake is exciting');
+  assert.equal(shown.painterExpression, 'excited', 'the painter gets the excited face');
+  assert.ok(shown.line.length > 10, 'the note carries a line');
+  assert.equal(shown.untilMs, 1000 + COMMENTARY_MS, 'the note holds for the commentary window');
+  assert.equal(activeCommentary(game.commentary, 2000), shown, 'the line shows inside its window');
+  assert.equal(activeCommentary(game.commentary, 1000 + COMMENTARY_MS), null, 'the line expires on the race clock');
+  // A newer line replaces the one showing.
+  noteCommentary(game, 'finalLap', 2000);
+  assert.equal(game.commentary.current.type, 'finalLap', 'the final lap replaces the overtake');
+  assert.equal(game.commentary.current.expression, 'intense', 'the final lap is intense');
+  assert.equal(game.commentary.current.painterExpression, 'focused', 'intense reads as focused');
+  // Staging a line for a screenshot holds it longer than a live note.
+  const staged = stageCommentary(game, 'overtake');
+  assert.ok(staged.untilMs > game.race.clockMs + COMMENTARY_MS, 'a staged line outlasts a live one');
+  assert.equal(staged.expression, 'excited', 'the staged overtake is excited');
+  assert.equal(noteCommentary(null, 'overtake', 0), null, 'no game means no note');
+});
+
+test('commentary: a real race fires the commentary from its own event stream', () => {
+  const game = createGame(7, 'harbour');
+  resetGame(game);
+  const L = game.track.totalLength;
+  const { player } = game;
+  const seen = new Set();
+  const collect = () => {
+    if (game.commentary.current) seen.add(game.commentary.current.type);
+  };
+  // Lights out: the first step is Riko's start call.
+  stepGame(game, FULL_THROTTLE, STEP);
+  collect();
+  // The player's skill, an item pickup and an item use.
+  assert.ok(activateSkill(game, player), 'the skill fires');
+  collect();
+  assert.equal(game.commentary.current.type, 'skill', 'the skill call is live');
+  grantItem(game, player);
+  collect();
+  assert.equal(game.commentary.current.type, 'itemPickup', 'the pickup call is live');
+  player.item = 'boost';
+  useItem(game, player);
+  collect();
+  assert.equal(game.commentary.current.type, 'itemUse', 'the item call is live');
+  // An overtake: put the player ahead of the field (without crossing the line,
+  // so no lap call replaces it) and step.
+  placeCar(game.track, player, 500, 400);
+  player.progress = 500;
+  player.totalDist = 500;
+  for (let i = 0; i < 3; i += 1) {
+    stepGame(game, FULL_THROTTLE, STEP);
+    collect();
+  }
+  assert.ok(seen.has('overtake'), 'the overtake call fired');
+  // An incident: a rival spins on a slick.
+  const rival = game.cars[1];
+  rival.item = null;
+  rival.shield = false;
+  rival.spinTimer = 0;
+  game.systems.oilSlicks.push({ x: rival.x, y: rival.y, dist: rival.progress, untilMs: game.race.clockMs + 6000 });
+  for (let i = 0; i < 5; i += 1) {
+    stepGame(game, FULL_THROTTLE, STEP);
+    collect();
+  }
+  assert.ok(rival.spinTimer > 0, 'the rival spun on the slick');
+  assert.ok(seen.has('incident'), 'the incident call fired');
+  // A sector split: cross S1 with no best lap set.
+  placeCar(game.track, player, L / 3 + 100, 400);
+  player.progress = L / 3 + 100;
+  player.totalDist = L / 3 + 100;
+  game.rituals.prevTotalDist = L / 3 - 100;
+  player.lapStartMs = game.race.clockMs - 30000;
+  stepGame(game, FULL_THROTTLE, STEP);
+  collect();
+  assert.ok(game.rituals.sectors.lastSplit, 'S1 recorded');
+  assert.ok(seen.has('sector'), 'the sector call fired');
+  // A lap: teleport near the line and drive across it.
+  const lapsBefore = player.lapTimesMs.length;
+  teleportCarToDistance(game.race, player, L - 120);
+  let guard = 0;
+  while (player.lapTimesMs.length <= lapsBefore && guard < 300) {
+    stepGame(game, FULL_THROTTLE, STEP);
+    collect();
+    guard += 1;
+  }
+  assert.ok(player.lapTimesMs.length > lapsBefore, 'a lap banked');
+  assert.ok(seen.has('lap'), 'the lap call fired');
+  // A drift: handbrake through the first corner, then release to bank it.
+  placeCar(game.track, player, 1500, 420);
+  player.progress = 1500;
+  player.totalDist = 1500;
+  for (let i = 0; i < 90; i += 1) {
+    stepGame(game, { throttle: true, brake: false, steer: 1, handbrake: true, boost: false }, STEP);
+    collect();
+  }
+  for (let i = 0; i < 15; i += 1) {
+    stepGame(game, FULL_THROTTLE, STEP);
+    collect();
+  }
+  assert.ok(game.rituals.drift.banked > 0, 'the drift banked');
+  assert.ok(seen.has('drift'), 'the drift call fired');
+  for (const type of ['start', 'skill', 'itemPickup', 'itemUse', 'overtake', 'incident', 'sector', 'lap', 'drift']) {
+    assert.ok(seen.has(type), `Riko called ${type}`);
+  }
+});
+
+test('scenery: the train slides, the beam sweeps, the lights cycle and the gulls drift', () => {
+  assert.equal(trainPhase(0), 0, 'the train starts at the line end');
+  assert.equal(trainPhase(4500), 0.5, 'the train is halfway across mid-cycle');
+  assert.equal(trainPhase(9000), 0, 'the train loops back');
+  assert.ok(trainPhase(1000) > 0 && trainPhase(1000) < 1, 'the train phase stays on the line');
+  assert.equal(beamAngle(0), 0, 'the beam starts at zero');
+  assert.ok(beamAngle(3000) > beamAngle(0), 'the beam advances');
+  assert.ok(Math.abs(beamAngle(12000) - beamAngle(0)) < 1e-9, 'the beam loops after a full sweep');
+  assert.equal(trafficLightState(0), 'green', 'the light starts green');
+  assert.equal(trafficLightState(1800), 'amber', 'the light goes amber');
+  assert.equal(trafficLightState(3600), 'red', 'the light goes red');
+  assert.equal(trafficLightState(5400), 'green', 'the light cycles back to green');
+  assert.equal(trafficLightColor('green'), '#37e08b', 'green lights green');
+  assert.equal(trafficLightColor('red'), '#ff2b2b', 'red lights red');
+  const a = gullPositions(0, 500, 800);
+  const b = gullPositions(1000, 500, 800);
+  assert.equal(a.length, 3, 'three gulls');
+  assert.ok(a.some((g, i) => Math.hypot(g.x - b[i].x, g.y - b[i].y) > 1), 'the gulls move');
+  for (const g of a) {
+    assert.ok(Math.hypot(g.x - 500, g.y - 800) < 250, 'the gulls stay near their anchor');
+    assert.ok(g.flap >= -1 && g.flap <= 1, 'the wing flap stays in range');
+  }
+});
+
+test('chase: the new street scenery rides the roadside objects on every venue', () => {
+  for (const venue of VENUES) {
+    const track = buildTrack(venue.controlPoints);
+    const kinds = new Set(chaseObjects(track, venue).map((o) => o.kind));
+    assert.ok(kinds.has('grandstand'), `${venue.name} keeps its grandstands`);
+    assert.ok(kinds.has('billboard'), `${venue.name} keeps its billboards`);
+  }
+  const harbourTrack = buildTrack(venueById('harbour').controlPoints);
+  const harbourKinds = new Set(chaseObjects(harbourTrack, venueById('harbour')).map((o) => o.kind));
+  for (const kind of ['vending', 'tyres', 'cones', 'stringlights', 'boat', 'warehouse', 'marker', 'barrier']) {
+    assert.ok(harbourKinds.has(kind), `Harbour Loop roadside has ${kind}`);
+  }
+  const sunsetTrack = buildTrack(venueById('sunset').controlPoints);
+  const sunsetKinds = new Set(chaseObjects(sunsetTrack, venueById('sunset')).map((o) => o.kind));
+  for (const kind of ['umbrella', 'hut', 'boardwalk', 'icecream', 'beachflag', 'gulls', 'boat', 'lighthouse']) {
+    assert.ok(sunsetKinds.has(kind), `Sunset Quay roadside has ${kind}`);
+  }
+  const voltTrack = buildTrack(venueById('volt').controlPoints);
+  const voltKinds = new Set(chaseObjects(voltTrack, venueById('volt')).map((o) => o.kind));
+  for (const kind of ['shopfront', 'stall', 'crosswalk', 'trafficlight', 'banner', 'fountain', 'rail']) {
+    assert.ok(voltKinds.has(kind), `Volt District roadside has ${kind}`);
+  }
+  // Crosswalks and banners straddle the road (lateral 0); markers sit just off it.
+  const crosswalk = chaseObjects(voltTrack, venueById('volt')).find((o) => o.kind === 'crosswalk');
+  assert.equal(crosswalk.lateral, 0, 'the crosswalk sits on the road');
+  const marker = chaseObjects(harbourTrack, venueById('harbour')).find((o) => o.kind === 'marker');
+  assert.ok(marker && marker.label === '1 KM', 'the distance marker carries its label');
 });

@@ -1,15 +1,17 @@
-// Code-drawn portraits for the Harbour Lights race queens, the eight drivers and the
-// race director. One parametric painter in the cel-shaded style family of premium 2D
-// game portraits: facial planes, layered hair strands with shine bands, three-tone
-// gradient eyes with twin catchlights and lashes, lip gradient, collarbone and neck
-// shading, rim light. Every portrait is ceremony wear, racing gear or race-control
-// uniform — glamorous motorsport/event wear, fully covering and elegant — and every
-// person is an adult (see world.js). Portraits are drawn in a 120x175 local box,
-// scaled by the caller; (x, y) is the top-left of the box.
+// Code-drawn portraits for the Harbour Lights race queens, the eight drivers, the
+// race director and the live commentator. One parametric painter in the cel-shaded
+// style family of premium 2D game portraits: facial planes, layered hair strands
+// with shine bands, three-tone gradient eyes with twin catchlights and lashes, lip
+// gradient, collarbone and neck shading, rim light. Every portrait is ceremony wear,
+// racing gear, race-control uniform or broadcast wear — glamorous motorsport/event
+// wear, fully covering and elegant — and every person is an adult (see world.js).
+// Portraits are drawn in a 120x175 local box, scaled by the caller; (x, y) is the
+// top-left of the box.
 //
 // `spec` is { name, hair, hairDark, hairStyle, eye, outfit, outfitDark, accessory }.
 // `opts.outfit` picks the torso: 'ceremony' (dress/jacket), 'racing' (full-coverage
-// team overalls + cap), 'control' (race-control blazer + headset).
+// team overalls + cap), 'control' (race-control blazer + headset), 'broadcast'
+// (commentator jacket + stand mic).
 
 import { FONT } from './config.js';
 
@@ -64,10 +66,26 @@ export function drawLaurel(ctx, x, y, r, color = '#4d9b57') {
 
 /** One eye: white, three-tone gradient iris, pupil, twin catchlights, lashes, brow.
  * `expression` moves the brow and the eye: focused lowers the brow, frustrated angles
- * it down toward the nose, surprised raises it and widens the eye. */
+ * it down toward the nose, surprised raises it and widens the eye, excited widens it
+ * further, and celebrating closes it into a happy arc. */
 function drawEye(ctx, spec, x, y, flip, expression = 'confident') {
-  // White — taller when surprised.
-  const eyeRy = expression === 'surprised' ? 10 : 8.5;
+  if (expression === 'celebrating') {
+    // Happy closed eyes: a thick upward arc, brows raised high.
+    ctx.strokeStyle = LINE;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(x, y + 2, 7, Math.PI * 1.08, Math.PI * 1.92);
+    ctx.stroke();
+    ctx.strokeStyle = spec.hairDark;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(x - 7, y - 17);
+    ctx.quadraticCurveTo(x, y - 20, x + 7, y - 16.5);
+    ctx.stroke();
+    return;
+  }
+  // White — taller when surprised or excited.
+  const eyeRy = (expression === 'surprised' || expression === 'excited') ? 10 : 8.5;
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
   ctx.ellipse(x, y, 7.5, eyeRy, 0, 0, Math.PI * 2);
@@ -126,7 +144,7 @@ function drawEye(ctx, spec, x, y, flip, expression = 'confident') {
     ctx.moveTo(outerX, y - 12.5);
     ctx.lineTo(innerX, y - 11.5);
     ctx.stroke();
-  } else if (expression === 'surprised') {
+  } else if (expression === 'surprised' || expression === 'excited') {
     ctx.beginPath();
     ctx.moveTo(x - 7, y - 17);
     ctx.quadraticCurveTo(x, y - 20, x + 7, y - 16.5);
@@ -277,6 +295,40 @@ function drawAccessory(ctx, spec) {
     ctx.moveTo(85, 60);
     ctx.quadraticCurveTo(84, 70, 74, 72);
     ctx.stroke();
+  } else if (spec.accessory === 'mic') {
+    // A broadcast microphone on a slim stand, held up at the commentator's right,
+    // with a glowing ON AIR ring — the booth's signature prop.
+    ctx.strokeStyle = '#3a2f22';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(104, 132);
+    ctx.lineTo(100, 66);
+    ctx.stroke();
+    ctx.fillStyle = '#14161c';
+    ctx.beginPath();
+    ctx.arc(99, 54, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#c22e6e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(99, 54, 12.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 1;
+    for (let gy = 46; gy <= 62; gy += 4) {
+      ctx.beginPath();
+      ctx.moveTo(91, gy);
+      ctx.lineTo(107, gy);
+      ctx.stroke();
+    }
+    // A tiny ON AIR flag on the stand.
+    ctx.fillStyle = '#c22e2e';
+    ctx.fillRect(100, 84, 16, 9);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `800 6px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('ON AIR', 108, 88.5);
   }
 }
 
@@ -504,6 +556,77 @@ function drawTorso(ctx, spec, outfitKind) {
     ctx.stroke();
     return;
   }
+  if (outfitKind === 'broadcast') {
+    // Broadcast jacket: deep magenta, wide lapels, gold piping, white blouse and
+    // a small ON AIR badge — glamorous booth wear, fully covering.
+    ctx.fillStyle = SKIN;
+    ctx.fillRect(52, 74, 16, 30);
+    ctx.fillStyle = SKIN_SHADOW;
+    ctx.fillRect(52, 74, 16, 6);
+    ctx.fillStyle = spec.outfitDark;
+    ctx.beginPath();
+    ctx.moveTo(60, 96);
+    ctx.bezierCurveTo(30, 100, 12, 116, 6, 148);
+    ctx.lineTo(2, 175);
+    ctx.lineTo(118, 175);
+    ctx.lineTo(114, 148);
+    ctx.bezierCurveTo(108, 116, 90, 100, 60, 96);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = spec.outfit;
+    ctx.beginPath();
+    ctx.moveTo(60, 98);
+    ctx.bezierCurveTo(34, 102, 18, 118, 12, 146);
+    ctx.lineTo(9, 175);
+    ctx.lineTo(111, 175);
+    ctx.lineTo(108, 146);
+    ctx.bezierCurveTo(102, 118, 86, 102, 60, 98);
+    ctx.closePath();
+    ctx.fill();
+    // Gold piping down the front and wide lapels over a white blouse.
+    ctx.strokeStyle = '#f2c94c';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(60, 108);
+    ctx.lineTo(60, 175);
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(44, 100);
+    ctx.lineTo(60, 118);
+    ctx.lineTo(76, 100);
+    ctx.lineTo(60, 94);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = spec.outfitDark;
+    ctx.beginPath();
+    ctx.moveTo(44, 100);
+    ctx.lineTo(60, 118);
+    ctx.lineTo(52, 100);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(76, 100);
+    ctx.lineTo(60, 118);
+    ctx.lineTo(68, 100);
+    ctx.closePath();
+    ctx.fill();
+    // ON AIR badge on the lapel.
+    ctx.fillStyle = '#c22e2e';
+    ctx.beginPath();
+    ctx.moveTo(74, 122);
+    ctx.lineTo(94, 122);
+    ctx.lineTo(94, 132);
+    ctx.lineTo(74, 132);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `800 7px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('ON AIR', 84, 127.5);
+    return;
+  }
   // Ceremony dress/jacket in the event colours, white collar, gold trim and a gem
   // brooch — fully covering, elegant.
   ctx.fillStyle = SKIN;
@@ -593,7 +716,8 @@ function drawCap(ctx, spec) {
 
 /** The shared face: tapered jaw, cheek planes, sculpted features, rim light.
  * `expression` is one of 'confident' (smile), 'focused' (straight mouth), 'frustrated'
- * (frown, sweat drop) or 'surprised' (open mouth) — the same base, four reads. */
+ * (frown, sweat drop), 'surprised' (open mouth), 'excited' (big open smile, wide eyes)
+ * or 'celebrating' (happy closed eyes, beaming smile) — the same base, six reads. */
 function drawFace(ctx, spec, expression = 'confident') {
   // Face: tapered jaw, cheek planes, a light plane down the centre.
   const face = ctx.createLinearGradient(36, 20, 84, 20);
@@ -773,6 +897,40 @@ function drawFace(ctx, spec, expression = 'confident') {
     ctx.beginPath();
     ctx.ellipse(60, 76, 2.6, 2.4, 0, 0, Math.PI * 2);
     ctx.fill();
+  } else if (expression === 'excited') {
+    // A big open smile: wide mouth, tongue showing.
+    ctx.fillStyle = '#7a2a38';
+    ctx.beginPath();
+    ctx.ellipse(60, 73.5, 7, 6.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(53.5, 70);
+    ctx.quadraticCurveTo(60, 73, 66.5, 70);
+    ctx.quadraticCurveTo(60, 68.5, 53.5, 70);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#c25a6a';
+    ctx.beginPath();
+    ctx.ellipse(60, 77, 3.6, 2.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (expression === 'celebrating') {
+    // A beaming open smile to match the closed happy eyes.
+    ctx.fillStyle = '#7a2a38';
+    ctx.beginPath();
+    ctx.ellipse(60, 73.5, 8, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(53, 69.5);
+    ctx.quadraticCurveTo(60, 73, 67, 69.5);
+    ctx.quadraticCurveTo(60, 67.5, 53, 69.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#c25a6a';
+    ctx.beginPath();
+    ctx.ellipse(60, 77.5, 4, 2.8, 0, 0, Math.PI * 2);
+    ctx.fill();
   } else {
     // Lips: a small composed smile with a vertical gradient.
     const lips = ctx.createLinearGradient(52, 70, 68, 76);
@@ -790,8 +948,9 @@ function drawFace(ctx, spec, expression = 'confident') {
 
 /**
  * Draw one portrait from a spec. (x, y) is the top-left of the 120x175 box; scale
- * scales it. `outfit` is 'ceremony' | 'racing' | 'control'; racing adds a team cap.
- * `expression` is one of 'confident' | 'focused' | 'frustrated' | 'surprised'.
+ * scales it. `outfit` is 'ceremony' | 'racing' | 'control' | 'broadcast'; racing adds
+ * a team cap. `expression` is one of 'confident' | 'focused' | 'frustrated' |
+ * 'surprised' | 'excited' | 'celebrating'.
  */
 export function drawPersonPortrait(ctx, spec, x, y, scale = 1, timeMs = 0, outfit = 'ceremony', expression = 'confident') {
   ctx.save();
@@ -881,6 +1040,22 @@ export function drawDirectorPortrait(ctx, director, x, y, scale = 1, timeMs = 0,
     patch: 'RC',
   };
   drawPersonPortrait(ctx, spec, x, y, scale, timeMs, 'control', expression);
+}
+
+/** Draw the live commentator's portrait: broadcast jacket and stand mic. */
+export function drawCommentatorPortrait(ctx, commentator, x, y, scale = 1, timeMs = 0, expression = 'confident') {
+  const spec = {
+    name: commentator.name,
+    hair: commentator.look.hair,
+    hairDark: commentator.look.hairDark,
+    hairStyle: commentator.look.hairStyle,
+    eye: commentator.look.eye,
+    outfit: commentator.outfit,
+    outfitDark: commentator.outfitDark,
+    accessory: 'mic',
+    patch: 'LIVE',
+  };
+  drawPersonPortrait(ctx, spec, x, y, scale, timeMs, 'broadcast', expression);
 }
 
 /** A name plate under a portrait: dark chip, name in white, role in gold. */

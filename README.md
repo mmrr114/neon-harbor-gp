@@ -21,6 +21,17 @@ themed zones, corner names and lap record:
   line and the tightest corners; sign canyon, rail crossing, market street and
   tower plaza.
 
+Each circuit is dressed with its own street scene, in both camera views: the
+Loop's stacked containers, dock cranes, moored boats, warehouse fronts, glowing
+vending machines, tyre stacks, cone lines, queen-poster billboards and pier
+string lights; the Quay's beach umbrellas and huts, boardwalk, ice-cream stand,
+beach flags, boats on the water, gulls overhead and the lighthouse with its
+slowly sweeping beam; the District's shopfronts with lit signs, vendor stalls,
+crosswalks, cycling traffic lights, banners strung across the street, a plaza
+fountain and the elevated rail line with a train that periodically passes. The
+track-select maps are zone-coloured mini-maps with landmark labels, and the
+in-race minimap inherits the zone colours.
+
 You are REN #7, starting last on an 8-car grid against 7 AI rivals with
 distinct liveries. Drift through corners to fill your BOOST meter, spend it
 with Shift, watch the LAP counter, SPEED readout, race clock and lap times —
@@ -42,6 +53,14 @@ Race rituals play out in both views: the **start lights** on the gantry (three
 reds, then green at lights-out), **drift-score popups** while you slide
 (`DRIFT +n`, chaining up to ×5), **overtake callouts** when you gain a place,
 and **sector splits** (S1/S2 delta against your best lap) at two points per lap.
+And calling it all live from the booth is **Riko Tachibana**, the voice of the
+Neon Coast League: her LIVE commentary panel follows every race event as it
+happens — lights-out, overtakes, drift chains, item pickups and uses, skill
+fires, spins, sector bests, the final lap and the flag — her portrait switching
+between five expressions (bright smile, excited, surprised, intense,
+celebrating) with the moment. She introduces the grid before the race, presents
+the podium at the flag, and her profile and signature calls are on the codex's
+new LIVE COMMENTARY tab.
 
 Every driver races with their own identity: a passive **trait** (Ren's Harbour
 Instinct, Sera's Late Braker, Odette's Mirror Line, Mara's Rain Dancer and four
@@ -92,17 +111,21 @@ all art drawn on canvas, all sound synthesised with WebAudio.
 - **Enter** — confirm / start
 
 Screens: title, **track select** (three venue cards with whole-circuit
-previews, length, lap record and character; ← → to choose, Enter to race),
+previews — zone-coloured circuit maps with landmark labels, venue accent glows,
+length, lap record and character; ← → to choose, Enter to race),
 pre-race track overview (the whole circuit with its name and best lap),
-pre-race grid with the Harbour Lights and driver intro cards,
+pre-race grid with the Harbour Lights and driver intro cards, plus Riko
+Tachibana's broadcast intro panel,
 countdown, race (top-down or chase camera, C to switch), pause, podium results with full standings, per-driver traits
 and skills and the race-variable recap, and the paddock codex (teams & drivers,
 race queens, team presentation with the queens in racing suits, traits/skills/
 items compendium, the circuit — per venue, with the other two on the calendar
-— signature lines) on **C** from the title.
-Staged screenshots: `?shot=start|play|end|title` — the cover is the chase view
-on Sunset Quay at golden hour, play is top-down action with a driver cut-in,
-end is the track select and title is the pre-race grid. `?venue=X&view=Y`
+— signature lines, live commentary) on **C** from the title.
+Staged screenshots: `?shot=start|play|end|title` — the cover is the track
+select with its three colourful circuit maps, play is chase-view action with
+Riko's LIVE commentary panel and the dashboard, end is top-down action on
+Volt District's neon streets, and title is the pre-race grid with Riko's
+broadcast intro. `?venue=X&view=Y`
 overrides the staged venue and camera (X = harbour, sunset or volt;
 Y = top or chase).
 

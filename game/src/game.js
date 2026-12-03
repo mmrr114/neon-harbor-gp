@@ -2,7 +2,7 @@
 // the screens and the loop; shots.js and the tests drive this module directly. A fresh
 // createGame(seed) is fully deterministic.
 
-import { CAR_COUNT, TRACK_WIDTH } from './config.js';
+import { CAR_COUNT, TOTAL_LAPS, TRACK_WIDTH } from './config.js';
 import { createRandom } from './random.js';
 import { buildTrack, pointAt } from './track.js';
 import { createCar, stepCar } from './physics.js';
@@ -14,6 +14,7 @@ import { createParticles, spawnBoostFlame, spawnDriftSmoke, spawnKerbSparks, spa
 import { DEFAULT_VENUE_ID, bestLapKeyFor, bestSectorsKeyFor, flavorEvent, venueById } from './venues.js';
 import { createRituals, recordLapSectors, updateDrift, updateOvertake, updateSectors } from './rituals.js';
 import { createCrowd, updateCrowd } from './crowd.js';
+import { createCommentary, noteCommentary } from './commentary.js';
 
 /** A fresh game on a venue: the track, cars, race state, crowd and rituals. */
 export function createGame(seed, venueId = DEFAULT_VENUE_ID) {
@@ -55,6 +56,8 @@ export function createGame(seed, venueId = DEFAULT_VENUE_ID) {
     // Spectators and race rituals (drift score, sector splits, overtake callouts).
     crowd: createCrowd(track, venue),
     rituals: createRituals(),
+    // Live commentary: Riko Tachibana calls the race from the booth (see commentary.js).
+    commentary: createCommentary(),
     camera: { x: 1300, y: 900, zoom: 0.85 },
   };
   game.event = flavorEvent(venue, chooseEvent(rng));
@@ -130,6 +133,10 @@ export function autopilotInput(game, carIndex) {
 export function stepGame(game, playerInput, dt) {
   const { track, cars, race, particles } = game;
   const player = game.player;
+  // The commentary hooks read the race's own event stream, so the baselines are
+  // captured before anything in this step can move them.
+  const positionBefore = player.position;
+  const driftBankedBefore = game.rituals.drift.banked;
   for (let i = 0; i < cars.length; i += 1) {
     const car = cars[i];
     if (car.finished) continue;
@@ -155,10 +162,29 @@ export function stepGame(game, playerInput, dt) {
   const storedBestBefore = game.bestLapMs;
   updateRace(race, dt);
   computePositions(race);
+  // Lights out: the first step of a live race is Riko's start call.
+  if (race.started && !game.commentary.started) {
+    game.commentary.started = true;
+    noteCommentary(game, 'start', race.clockMs);
+  }
   // Rituals that read the finished step: sector splits off the player's lap
   // distance, the overtake callout off the new positions, and the crowd's reaction.
-  updateSectors(game.rituals, player.totalDist, player.lapStartMs, race.clockMs, track.totalLength, game.bestSectors);
+  const split = updateSectors(game.rituals, player.totalDist, player.lapStartMs, race.clockMs, track.totalLength, game.bestSectors);
   const overtook = updateOvertake(game.rituals, player.position, race.clockMs);
+  // Commentary, from the same finished step: overtake, position loss, drift bank,
+  // sector split (best or not), lap changes and the final lap.
+  if (overtook) noteCommentary(game, 'overtake', race.clockMs);
+  else if (player.position > positionBefore) noteCommentary(game, 'positionLoss', race.clockMs);
+  if (game.rituals.drift.banked > driftBankedBefore) noteCommentary(game, 'drift', race.clockMs);
+  if (split) noteCommentary(game, split.hasBest && split.deltaMs <= 0 ? 'sectorBest' : 'sector', race.clockMs);
+  if (player.lapTimesMs.length > lapsBefore) {
+    noteCommentary(game, player.lapsDone >= TOTAL_LAPS - 1 ? 'finalLap' : 'lap', race.clockMs);
+  }
+  if (race.over && !game.commentary.finished) {
+    game.commentary.finished = true;
+    noteCommentary(game, 'finish', race.clockMs);
+  }
+  game.commentary.prevPosition = player.position;
   // A lap just completed that beats the venue record banks its sector splits, so
   // the next lap's deltas compare against it.
   if (player.lapTimesMs.length > lapsBefore) {
@@ -181,9 +207,10 @@ export function stepGame(game, playerInput, dt) {
 export function resetGame(game) {
   startRace(game.race);
   game.systems = createSystems(game);
-  // A fresh race gets fresh cut-ins and rituals; the camera choice carries over.
+  // A fresh race gets fresh cut-ins, rituals and commentary; the camera choice carries over.
   game.cutins = createCutins();
   game.rituals = createRituals();
+  game.commentary = createCommentary();
   for (const car of game.cars) {
     car.skillCd = 0;
     car.skillActive = 0;

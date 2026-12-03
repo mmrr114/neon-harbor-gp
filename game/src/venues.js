@@ -45,6 +45,26 @@ const HARBOUR = {
     { frac: 0.751, name: 'CRANE SWEEP', note: 'The long harbour-front sweep past the cranes and the basin — the fastest corner on the lap.' },
   ],
   zones: ['Container Yard', 'Neon Row', 'Pier', 'Gantry Straight'],
+  /** The zone colours for the track-select maps and the in-race minimap: the route
+   * is drawn as a ribbon whose segments take their zone's colour. Fractions cover
+   * 0..1 with no gaps, in the same order as `zones`. */
+  zoneColors: [
+    { from: 0.0, to: 0.25, color: '#d8a03c', name: 'Container Yard' },
+    { from: 0.25, to: 0.5, color: '#ff2e88', name: 'Neon Row' },
+    { from: 0.5, to: 0.75, color: '#19d3ff', name: 'Pier' },
+    { from: 0.75, to: 1.0, color: '#f2c94c', name: 'Gantry Straight' },
+  ],
+  /** Landmark dots for the circuit maps: lap fraction, short label, dot colour. */
+  landmarks: [
+    { frac: 0.0, label: 'START', color: '#f2c94c' },
+    { frac: 0.10, label: 'CONTAINERS', color: '#d8a03c' },
+    { frac: 0.289, label: 'HAIRPIN', color: '#e5484d' },
+    { frac: 0.751, label: 'CRANES', color: '#f2c94c' },
+  ],
+  /** The venue's accent colour (card borders and glows) and its map backdrop. */
+  accent: '#19d3ff',
+  mapGradient: ['#101d33', '#081627'],
+  mapDecor: 'basin',
   featureZone: [[0.68, 0.92]],
   events: {
     rain: { name: 'HARBOUR RAIN', short: 'A shower from lap 2: wet sheen, less grip.' },
@@ -76,6 +96,26 @@ const HARBOUR = {
     { frac: 0.10, side: 1, kind: 'containers' },
     { frac: 0.90, side: 1, kind: 'containers' },
     { frac: 0.55, side: -1, kind: 'building' },
+    // v6 street scenery: vending machines, tyre stacks, cone lines, pier string
+    // lights, moored boats, warehouse fronts, queen-poster billboards, distance
+    // markers and sponsor barriers.
+    { frac: 0.16, side: 1, kind: 'vending' },
+    { frac: 0.62, side: -1, kind: 'vending' },
+    { frac: 0.34, side: -1, kind: 'tyres' },
+    { frac: 0.58, side: 1, kind: 'tyres' },
+    { frac: 0.44, side: 1, kind: 'cones' },
+    { frac: 0.78, side: -1, kind: 'cones' },
+    { frac: 0.72, side: 1, kind: 'stringlights' },
+    { frac: 0.70, side: -1, kind: 'boat' },
+    { frac: 0.30, side: -1, kind: 'warehouse' },
+    { frac: 0.18, side: 1, kind: 'billboard', label: 'ARIA', color: '#19d3ff' },
+    { frac: 0.52, side: -1, kind: 'billboard', label: 'VIVIENNE', color: '#ff2e88' },
+    { frac: 0.68, side: 1, kind: 'billboard', label: 'NOA', color: '#f2c94c' },
+    { frac: 0.95, side: -1, kind: 'billboard', label: 'CLEO', color: '#8b5cff' },
+    { frac: 0.33, side: 1, kind: 'marker', label: '1 KM' },
+    { frac: 0.66, side: 1, kind: 'marker', label: '2 KM' },
+    { frac: 0.05, side: -1, kind: 'barrier', color: '#19d3ff' },
+    { frac: 0.48, side: -1, kind: 'barrier', color: '#ff2e88' },
   ],
 };
 
@@ -115,6 +155,21 @@ const SUNSET = {
     { frac: 0.853, name: 'PALM BEND', note: 'The beach-side bend past the palms, sand on the runoff, the crowd on the dunes.' },
   ],
   zones: ['Beach', 'Palm Bend', 'Lighthouse Point', 'Harbour Wall'],
+  zoneColors: [
+    { from: 0.0, to: 0.25, color: '#ffc46b', name: 'Beach' },
+    { from: 0.25, to: 0.5, color: '#ff7a3c', name: 'Palm Bend' },
+    { from: 0.5, to: 0.75, color: '#19d3ff', name: 'Lighthouse Point' },
+    { from: 0.75, to: 1.0, color: '#ff9ecf', name: 'Harbour Wall' },
+  ],
+  landmarks: [
+    { frac: 0.0, label: 'START', color: '#f2c94c' },
+    { frac: 0.338, label: 'HAIRPIN', color: '#e5484d' },
+    { frac: 0.755, label: 'LIGHTHOUSE', color: '#19d3ff' },
+    { frac: 0.853, label: 'PALM BEND', color: '#ff7a3c' },
+  ],
+  accent: '#ff7a3c',
+  mapGradient: ['#6e3358', '#2a1a44'],
+  mapDecor: 'sea',
   featureZone: [[0.72, 0.95]],
   events: {
     rain: { name: 'SEA SHOWER', short: 'A sea shower from lap 2: warm rain, slick sand on the runoff.' },
@@ -147,6 +202,23 @@ const SUNSET = {
     { frac: 0.95, side: 1, kind: 'palms' },
     { frac: 0.30, side: -1, kind: 'palms' },
     { frac: 0.05, side: 1, kind: 'pier' },
+    // v6 street scenery: beach umbrellas and huts, boardwalk, ice-cream stand,
+    // beach flags, boats on the water, gulls over the beach, distance markers
+    // and sponsor barriers.
+    { frac: 0.10, side: 1, kind: 'umbrella' },
+    { frac: 0.55, side: -1, kind: 'umbrella' },
+    { frac: 0.15, side: -1, kind: 'umbrella' },
+    { frac: 0.22, side: 1, kind: 'hut' },
+    { frac: 0.40, side: -1, kind: 'boardwalk' },
+    { frac: 0.48, side: 1, kind: 'icecream' },
+    { frac: 0.66, side: 1, kind: 'beachflag' },
+    { frac: 0.30, side: -1, kind: 'boat' },
+    { frac: 0.62, side: -1, kind: 'boat' },
+    { frac: 0.50, side: 1, kind: 'gulls' },
+    { frac: 0.33, side: 1, kind: 'marker', label: '1 KM' },
+    { frac: 0.66, side: 1, kind: 'marker', label: '2 KM' },
+    { frac: 0.05, side: -1, kind: 'barrier', color: '#ff9ecf' },
+    { frac: 0.70, side: -1, kind: 'barrier', color: '#ffc46b' },
   ],
 };
 
@@ -188,6 +260,21 @@ const VOLT = {
     { frac: 0.715, name: 'RAIL CROSSING', note: 'Under the elevated rail line — the train passes overhead as the field funnels through.' },
   ],
   zones: ['Sign Canyon', 'Rail Crossing', 'Market Street', 'Tower Plaza'],
+  zoneColors: [
+    { from: 0.0, to: 0.25, color: '#ff2e88', name: 'Sign Canyon' },
+    { from: 0.25, to: 0.5, color: '#a6ff00', name: 'Rail Crossing' },
+    { from: 0.5, to: 0.75, color: '#ff7a00', name: 'Market Street' },
+    { from: 0.75, to: 1.0, color: '#8b5cff', name: 'Tower Plaza' },
+  ],
+  landmarks: [
+    { frac: 0.0, label: 'START', color: '#f2c94c' },
+    { frac: 0.312, label: 'SIGN CANYON', color: '#ff2e88' },
+    { frac: 0.443, label: 'HAIRPIN', color: '#e5484d' },
+    { frac: 0.715, label: 'RAIL XING', color: '#a6ff00' },
+  ],
+  accent: '#ff2e88',
+  mapGradient: ['#2a1a4a', '#0d0a1e'],
+  mapDecor: 'city',
   featureZone: [[0.30, 0.50]],
   events: {
     rain: { name: 'NEON RAIN', short: 'Rain from lap 2: the signs double on the wet asphalt.' },
@@ -221,6 +308,25 @@ const VOLT = {
     { frac: 0.55, side: 1, kind: 'market' },
     { frac: 0.715, side: 0, kind: 'rail' },
     { frac: 0.50, side: -1, kind: 'building' },
+    // v6 street scenery: shopfronts with awnings and lit signs, vendor stalls,
+    // crosswalks, cycling traffic lights, banners strung across the street, a
+    // plaza fountain, distance markers and sponsor barriers.
+    { frac: 0.08, side: 1, kind: 'shopfront', color: '#ff2e88' },
+    { frac: 0.36, side: -1, kind: 'shopfront', color: '#19d3ff' },
+    { frac: 0.66, side: 1, kind: 'shopfront', color: '#f2c94c' },
+    { frac: 0.88, side: -1, kind: 'shopfront', color: '#a6ff00' },
+    { frac: 0.52, side: -1, kind: 'stall', color: '#ff7a00' },
+    { frac: 0.20, side: 0, kind: 'crosswalk' },
+    { frac: 0.80, side: 0, kind: 'crosswalk' },
+    { frac: 0.24, side: 1, kind: 'trafficlight' },
+    { frac: 0.62, side: -1, kind: 'trafficlight' },
+    { frac: 0.34, side: 0, kind: 'banner', color: '#ff2e88' },
+    { frac: 0.68, side: 0, kind: 'banner', color: '#19d3ff' },
+    { frac: 0.50, side: -1, kind: 'fountain' },
+    { frac: 0.33, side: 1, kind: 'marker', label: '1 KM' },
+    { frac: 0.66, side: 1, kind: 'marker', label: '2 KM' },
+    { frac: 0.05, side: -1, kind: 'barrier', color: '#a6ff00' },
+    { frac: 0.58, side: -1, kind: 'barrier', color: '#ff2e88' },
   ],
 };
 
@@ -268,5 +374,20 @@ export function dressingLateral(kind, side) {
   if (kind === 'fans') return side * (TRACK_WIDTH / 2 + 30);
   if (kind === 'billboard') return side * (TRACK_WIDTH / 2 + 110);
   if (kind === 'rail') return 0;
+  if (kind === 'crosswalk' || kind === 'banner') return 0;
+  if (kind === 'marker') return side * (TRACK_WIDTH / 2 + 64);
+  if (kind === 'barrier') return side * (TRACK_WIDTH / 2 + 36);
+  if (kind === 'trafficlight') return side * (TRACK_WIDTH / 2 + 118);
+  if (kind === 'boat') return side * (TRACK_WIDTH / 2 + 210);
   return side * (TRACK_WIDTH / 2 + 150);
+}
+
+/** The zone colour at lap fraction `frac` (0..1) for a venue: the colour of the
+ * zone the fraction falls in. The last zone covers the line itself. */
+export function zoneColorAt(venue, frac) {
+  const f = ((frac % 1) + 1) % 1;
+  for (const zone of venue.zoneColors) {
+    if (f >= zone.from && f < zone.to) return zone.color;
+  }
+  return venue.zoneColors[venue.zoneColors.length - 1].color;
 }
